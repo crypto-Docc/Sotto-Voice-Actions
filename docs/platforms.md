@@ -1,5 +1,7 @@
 # Platform support
 
+> **Voice Actions B8 is a Windows x64 preview.** The table below describes upstream Sotto. B8 registers the local wake engine, Skydive controls and recording commands only on Windows. Linux and macOS builds of the extension have not been tested. There is no iOS target. See the [B8 guide](../voice-actions/README.md).
+
 Sotto supports Windows, macOS and Linux x86_64. The table below describes the support policy for the current tree; a CI build is not by itself a promise of a published installer.
 
 | Platform | Status | Local speech models | Published installer |

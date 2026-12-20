@@ -4,11 +4,31 @@ Unofficial Windows x64 portable fork of [Sotto v0.5.1](https://github.com/stofll
 
 [B8 release files](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases) · [Third-party notices](voice-actions/THIRD-PARTY-NOTICES.txt)
 
-**[Установка, обновление и сборка B8](voice-actions/README.md)** · [MIT](LICENSE)
+**[Инструкция по установке и использованию B8](voice-actions/README.md)** · [MIT](LICENSE)
 
 Only use a verified Voice Actions ZIP from this fork for B8. The badges, downloads, platform support and issue links below refer to the original project. Report fork-specific issues to the fork maintainer.
 
+## Как пользоваться дополнением
+
+1. Скачайте `SottoVoiceActions-B8-win-x64.zip` из [выпуска B8](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases/tag/voice-b8), сверьте SHA-256 и распакуйте папку целиком. Запустите `SottoVoiceActions.exe` и загрузите локальную модель в разделе **Модели**.
+2. Откройте **Голосовая активация → Качество распознавания → Настроить**. Оставьте постоянное прослушивание выключенным, нажмите **Проверить распознавание** и скажите «Эй, Джарвис». Проверка покажет совпадение без запуска Skydive.
+3. Для вызова голосом нужен установленный OpenAI Skydive. Включите **Постоянное прослушивание**, проверьте имя модуля `SottoSkydiveMic.exe` в запросе Windows и подтвердите его, если доверяете сборке. Дождитесь готовности и скажите «Эй, Джарвис». После разговора убедитесь, что Skydive отпустил микрофон.
+4. Для отдельного WAV откройте **Запись звука → Начать запись**. Через три секунды начнётся запись. Нажмите **Стоп и сохранить**, затем **Открыть папку**. Skydive для этого не нужен.
+
+**Только Windows x64.** Для Linux и macOS модули дополнения не собираются. Версии для iOS нет. [Ограничения, примеры и диагностика](voice-actions/README.md).
+
+## Quick start for Voice Actions
+
+1. Download `SottoVoiceActions-B8-win-x64.zip` from the [B8 preview](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases/tag/voice-b8), verify the checksum and extract the entire folder. Run `SottoVoiceActions.exe` and download a local speech model.
+2. Open **Voice activation** and expand the recognition settings. Leave continuous listening off and run the one-time test. Say “Hey Jarvis” to check the match without starting Skydive.
+3. For hands-free use, install OpenAI Skydive first. Enable continuous listening and check that the Windows prompt names `SottoSkydiveMic.exe`. Approve only if you trust this build. Wait for the helper to connect, then say “Hey Jarvis”. Check that Skydive has stopped capturing audio when you finish.
+4. To record a WAV independently, open the recorder and start a take. Wait for the three-second countdown, then stop and save. The recorder stops automatically at 60 seconds.
+
+**Windows x64 only.** The voice activation and recording modules are excluded from Linux and macOS builds. There is no iOS app. See the [platform notes](docs/platforms.md).
+
 ---
+
+## Original Sotto / Оригинальная Sotto
 
 <div align="center">
 
