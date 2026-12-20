@@ -20,13 +20,16 @@
 //! rename or delete a file that still has an open handle.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+
+use crate::history::RetentionPolicy;
 
 /// Rotate once the active log passes this size. At `Info` the app writes
 /// on the order of 5 MB per fortnight of daily use, so one archive covers
@@ -35,12 +38,6 @@ const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 /// How many rotated archives to keep besides the active file. Together
 /// with the size limit this caps the logs directory at ~20 MB.
-///
-/// Deliberately count-based and not age-based. The size limit already
-/// bounds the disk, so deleting by age would buy no space and only take
-/// history away — and take the most from someone who dictates rarely,
-/// which is exactly when a months-old log is still the only record of
-/// what happened.
 const KEEP_ROTATED: usize = 3;
 
 #[derive(Debug, Clone, Serialize)]
@@ -60,6 +57,7 @@ struct LogRecord {
 /// at all.
 enum WriterMsg {
     Record(LogRecord),
+    Retain(RetentionPolicy),
     /// Truncate the active log and drop the archives. Carries a channel the
     /// writer signals when it is done, so the caller can report the new
     /// size without racing the thread that produces it.
@@ -101,6 +99,17 @@ pub fn install() -> Result<(), String> {
     let _ = log::set_logger(&BridgeLogger).map_err(|error| format!("set logger: {error}"));
     log::set_max_level(log::LevelFilter::Info);
     Ok(())
+}
+
+/// Only the caller with a successfully loaded config can request pruning.
+/// The writer serializes this with appends and rotation, off the calling thread.
+pub(crate) fn apply_retention(policy: RetentionPolicy) {
+    if policy.max_age_seconds <= 0 && policy.max_entries <= 0 {
+        return;
+    }
+    if let Some(state) = crate::mutex_recover::lock(state()).as_ref() {
+        let _ = state.sender.send(WriterMsg::Retain(policy));
+    }
 }
 
 /// Truncate the active log and delete its archives.
@@ -148,6 +157,11 @@ fn run_writer(receiver: mpsc::Receiver<WriterMsg>, mut writer: RotatingWriter) {
                 sanitised.message = redact(&sanitised.message);
                 if let Ok(serialised) = serde_json::to_string(&sanitised) {
                     writer.write_line(&serialised);
+                }
+            }
+            WriterMsg::Retain(policy) => {
+                if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
+                    writer.retain(policy, now);
                 }
             }
             WriterMsg::Clear(done) => {
@@ -207,6 +221,16 @@ impl RotatingWriter {
         }
     }
 
+    fn retain(&mut self, policy: RetentionPolicy, now: Duration) {
+        if policy.max_age_seconds <= 0 && policy.max_entries <= 0 {
+            return;
+        }
+        self.reopen_after(|path, keep| {
+            // Best effort. Never log a failure back into this same queue.
+            let _ = prune_logs(path, keep, policy, now);
+        });
+    }
+
     /// Truncate the active log and delete the archives.
     fn clear(&mut self) {
         self.reopen_after(|path, keep| {
@@ -221,7 +245,7 @@ impl RotatingWriter {
         }
     }
 
-    /// Close the file, run `action` on the now-free path, reopen empty.
+    /// Close the file, run `action` on the now-free path and resume appending.
     ///
     /// The close is not optional on Windows: `fs::rename` and
     /// `fs::remove_file` both fail with a sharing violation while a handle
@@ -237,8 +261,126 @@ impl RotatingWriter {
             .append(true)
             .open(&self.path)
             .ok();
-        self.written = 0;
+        self.written = self
+            .file
+            .as_ref()
+            .and_then(|file| file.metadata().ok())
+            .map_or(0, |meta| meta.len());
     }
+}
+
+// The writer emits UTC in a fixed-width format. Compare those timestamps
+// directly, preserving damaged lines rather than guessing their age.
+fn log_timestamp(line: &[u8]) -> Option<[u8; 24]> {
+    #[derive(serde::Deserialize)]
+    struct Stamp<'a> {
+        ts: &'a str,
+    }
+    let ts = serde_json::from_slice::<Stamp<'_>>(line)
+        .ok()?
+        .ts
+        .as_bytes();
+    let mut key = *b"0000-00-00T00:00:00.000Z";
+    match ts.len() {
+        20 if ts[19] == b'Z' => key[..19].copy_from_slice(&ts[..19]),
+        24 => key.copy_from_slice(ts),
+        _ => return None,
+    }
+    for (&byte, &expected) in key.iter().zip(b"0000-00-00T00:00:00.000Z") {
+        if !(byte == expected || expected == b'0' && byte.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let part = |i: usize| (key[i] - b'0') * 10 + key[i + 1] - b'0';
+    let year = u32::from(part(0)) * 100 + u32::from(part(2));
+    let days = match part(5) {
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return None,
+    };
+    ((1..=days).contains(&part(8)) && part(11) < 24 && part(14) < 60 && part(17) < 60)
+        .then_some(key)
+}
+
+fn prune_logs(path: &Path, keep: usize, policy: RetentionPolicy, now: Duration) -> io::Result<()> {
+    let cutoff = if policy.max_age_seconds > 0 {
+        now.checked_sub(Duration::from_secs(policy.max_age_seconds as u64))
+            .map(format_log_time)
+    } else {
+        None
+    };
+    let mut files = Vec::new();
+    let mut retain = Vec::new();
+    let mut candidates = Vec::new();
+    // Oldest archive first: the later physical line wins timestamp ties.
+    let paths = (1..=keep)
+        .rev()
+        .map(|i| archive_path(path, i))
+        .chain(std::iter::once(path.to_path_buf()));
+    for file in paths {
+        match fs::symlink_metadata(&file) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+        let bytes = fs::read(&file)?;
+        let start = retain.len();
+        for line in bytes.split_inclusive(|&b| b == b'\n') {
+            let mut keep_line = true;
+            if let Some(ts) = log_timestamp(line) {
+                if cutoff
+                    .as_ref()
+                    .is_some_and(|limit| ts.as_slice() <= limit.as_bytes())
+                {
+                    keep_line = false;
+                } else if policy.max_entries > 0 {
+                    candidates.push((ts, retain.len()));
+                }
+            } else if cutoff.is_some() || policy.max_entries > 0 {
+                // An undated fragment cannot be proven to be within either bound.
+                keep_line = false;
+            }
+            retain.push(keep_line);
+        }
+        files.push((file, bytes, start..retain.len()));
+    }
+    // One count budget across all files, even if the system clock moved.
+    let limit = usize::try_from(policy.max_entries).unwrap_or(usize::MAX);
+    if candidates.len() > limit {
+        let excess = candidates.len() - limit;
+        let (discard, _, _) = candidates.select_nth_unstable(excess);
+        for &(_, index) in discard.iter() {
+            retain[index] = false;
+        }
+    }
+    for (file, bytes, range) in files {
+        let flags = &retain[range];
+        if !flags.contains(&false) {
+            continue;
+        }
+        if file != path && !flags.contains(&true) {
+            fs::remove_file(file)?;
+            continue;
+        }
+        let mut replacement =
+            tempfile::NamedTempFile::new_in(file.parent().unwrap_or(Path::new(".")))?;
+        {
+            let mut output = io::BufWriter::new(&mut replacement);
+            for (line, &keep_line) in bytes.split_inclusive(|&b| b == b'\n').zip(flags) {
+                if keep_line {
+                    output.write_all(line)?;
+                }
+            }
+            output.flush()?;
+        }
+        replacement.persist(&file).map_err(|error| error.error)?;
+    }
+    Ok(())
 }
 
 /// Shift `app.log` into `app.log.1`, pushing existing archives one step
@@ -336,10 +478,13 @@ impl log::Log for BridgeLogger {
 /// `stats::days_to_ymd` is the real civil-date conversion, already in the
 /// codebase for the daily-stats keys.
 fn chrono_like_now() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
+    format_log_time(duration)
+}
+
+fn format_log_time(duration: Duration) -> String {
     let total_seconds = duration.as_secs();
     let (year, month, day) = crate::stats::days_to_ymd((total_seconds / 86_400) as i64);
     let seconds_today = total_seconds % 86_400;
@@ -445,6 +590,104 @@ mod tests {
 
     fn read_log(path: &Path) -> String {
         fs::read_to_string(path).unwrap_or_default()
+    }
+
+    fn sample(ms: u64, message: &str) -> String {
+        let ts = format_log_time(Duration::from_millis(ms));
+        format!("{{\"ts\":\"{ts}\",\"message\":\"{message}\"}}\n")
+    }
+
+    #[test]
+    fn retention_is_global_by_timestamp_and_later_lines_win_ties() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Duration::from_secs(100);
+        let newest = sample(99_001, "newest in an archive");
+        let tie = sample(99_000, "later tie");
+        let path = write_log(dir.path(), "app.log", &(sample(10, "expired") + &tie));
+        let archive = write_log(
+            dir.path(),
+            "app.log.1",
+            &(newest.clone() + &sample(99_000, "earlier tie")),
+        );
+        let oldest = write_log(dir.path(), "app.log.3", &sample(100, "old"));
+        let unrelated = write_log(dir.path(), "other.log", "untouched");
+        let policy = RetentionPolicy {
+            max_age_seconds: 30,
+            max_entries: 2,
+        };
+        let mut writer = RotatingWriter::open(path.clone(), 4096, 3).unwrap();
+        writer.retain(policy, now);
+        assert_eq!(read_log(&archive), newest);
+        assert_eq!(read_log(&path), tie);
+        assert!(!oldest.exists());
+        assert_eq!(read_log(&unrelated), "untouched");
+        assert_eq!(writer.written, tie.len() as u64);
+        writer.write_line("next");
+        assert_eq!(read_log(&path), tie + "next\n");
+    }
+
+    #[test]
+    fn age_expires_at_the_boundary_and_drops_unreadable_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let unknown = "truncated\n{\"ts\":\"2025-02-30T16:00:00.000Z\"}\n";
+        let keep = sample(90_501, "recent") + &sample(95_000, "later");
+        let original = sample(90_499, "expired") + &sample(90_500, "boundary") + unknown + &keep;
+        let path = write_log(dir.path(), "app.log", &original);
+        let mut writer = RotatingWriter::open(path.clone(), 4096, 3).unwrap();
+        let now = Duration::from_millis(100_500);
+        writer.retain(
+            RetentionPolicy {
+                max_age_seconds: 0,
+                max_entries: 0,
+            },
+            now,
+        );
+        assert_eq!(read_log(&path), original);
+        writer.retain(
+            RetentionPolicy {
+                max_age_seconds: 10,
+                max_entries: 0,
+            },
+            now,
+        );
+        assert_eq!(read_log(&path), keep);
+    }
+
+    #[test]
+    fn count_only_runs_in_order_with_appends_and_retains_rotation_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let last = sample(1_000, "older than any default");
+        let path = write_log(dir.path(), "app.log", &(sample(0, "first") + &last));
+        let mut writer = RotatingWriter::open(path.clone(), last.len() as u64 + 2, 3).unwrap();
+        writer.retain(
+            RetentionPolicy {
+                max_age_seconds: 0,
+                max_entries: 1,
+            },
+            Duration::from_secs(10_000_000),
+        );
+        writer.write_line("x");
+        assert_eq!(read_log(&archive_path(&path, 1)), last + "x\n");
+        assert_eq!(writer.written, 0);
+    }
+
+    #[test]
+    fn invalid_archive_aborts_retention_before_replacing_any_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = sample(0, "preserve");
+        let path = write_log(dir.path(), "app.log", &original);
+        let archive = write_log(dir.path(), "app.log.3", &original);
+        fs::create_dir(archive_path(&path, 2)).unwrap();
+        let mut writer = RotatingWriter::open(path.clone(), 4096, 3).unwrap();
+        writer.retain(
+            RetentionPolicy {
+                max_age_seconds: 10,
+                max_entries: 0,
+            },
+            Duration::from_secs(100),
+        );
+        assert_eq!(read_log(&path), original);
+        assert_eq!(read_log(&archive), original);
     }
 
     #[test]

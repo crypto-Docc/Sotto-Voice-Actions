@@ -9,7 +9,7 @@ homepage = "https://github.com/stofll/Sotto"
 edition = "2021"
 
 [workspace]
-members = ["sottoctl"]
+members = ["sottoctl", "skydive-mic"]
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
@@ -102,6 +102,7 @@ windows-sys = { version = "0.52", features = [
 # interfaces as opaque pointers with no vtables, so it cannot call methods on
 # them; the `windows` crate can.
 windows = { version = "0.61", features = [
+    "Win32_UI_Shell",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",

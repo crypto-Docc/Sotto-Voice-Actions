@@ -1,0 +1,19 @@
+# Личные дубли и незавершённые записи
+/FL Studio/Takes/
+*.[wW][aA][vV]
+*.[wW][aA][vV].*
+*.tmp
+*.part
+*.partial
+*.pcm
+
+# Локальные сборки
+bin/
+obj/
+build/
+dist/
+target/
+*.exe
+*.dll
+*.pdb
+*.zip

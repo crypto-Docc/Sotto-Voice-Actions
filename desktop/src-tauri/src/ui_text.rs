@@ -159,6 +159,15 @@ fn translate(key: &str, locale: u8) -> &str {
 fn en(key: &str) -> Option<&'static str> {
     Some(match key {
         "Выход" => "Quit",
+        "Голосовая активация" => "Voice activation",
+        "Выключить ожидание слова" => "Stop listening for wake words",
+        "Ожидание слова включено" => "Listening for wake words",
+        "Ожидание на паузе" => "Listening paused",
+        "Подготовка микрофона" => "Preparing microphone",
+        "Проверка Skydive" => "Checking Skydive",
+        "Проверьте микрофон Skydive" => "Check the Skydive microphone",
+        "Ошибка голосовой активации" => "Voice activation failed",
+        "Ожидание слова выключено" => "Wake words off",
         "Отменить диктовку" => "Cancel dictation",
         "Идёт запись" => "Recording",
         "Запись завершена" => "Recording stopped",

@@ -290,7 +290,9 @@ pub fn unsupported_reason() -> Option<String> {
             "Портативная версия: скачайте новый ZIP и замените файлы приложения, сохранив папку data.",
         ));
     }
-    cfg!(debug_assertions).then(|| crate::ui_text::t("В режиме разработки обновления недоступны"))
+    Some(crate::ui_text::t(
+        "В режиме разработки обновления недоступны",
+    ))
 }
 
 /// Records which version an update installs. The updater restarts Sotto with

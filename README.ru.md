@@ -1,3 +1,15 @@
+# Sotto Voice Actions · B8
+
+Неофициальный форк [Sotto v0.5.1](https://github.com/stofll/Sotto/releases/tag/v0.5.1) от Stofl для Windows x64. Добавлены вызов OpenAI Skydive по ключевой фразе и запись звука в WAV. Ожидание слова включается по желанию. Чужая речь может вызвать Skydive. Сеанс может передавать голос и экран и расходовать лимиты или кредиты.
+
+[Файлы выпуска B8](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases) · [Уведомления сторонних компонентов](voice-actions/THIRD-PARTY-NOTICES.txt)
+
+**[Установка, обновление и сборка B8](voice-actions/README.md)** · [Лицензия MIT](LICENSE)
+
+Для B8 используйте проверенный ZIP Voice Actions из выпусков форка. Ссылки на загрузку, значки, список платформ и поддержка ниже относятся к оригиналу. Об ошибках доработок сообщайте автору форка.
+
+---
+
 <div align="center">
 
 <img src="desktop/src-tauri/icons/128x128@2x.png" width="78" alt="Sotto" />

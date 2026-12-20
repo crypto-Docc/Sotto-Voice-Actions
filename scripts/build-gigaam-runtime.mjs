@@ -48,11 +48,13 @@ const env = { ...process.env };
 delete env.CMAKE_TOOLCHAIN_FILE;
 // The fork selects its Windows ONNX Runtime using the Visual Studio platform.
 // Let CMake pick the installed Visual Studio version.
-if (windows) delete env.CMAKE_GENERATOR;
+const standalone = windows && env.CMAKE_GENERATOR === 'Ninja';
+if (windows && !standalone) delete env.CMAKE_GENERATOR;
 const cmake = (args) => execFileSync('cmake', args, { stdio: 'inherit', env });
 cmake([
   '-S', source, '-B', build,
-  ...(windows ? ['-A', 'x64'] : ['-DCMAKE_POSITION_INDEPENDENT_CODE=ON']),
+  ...(standalone ? ['-G', 'Ninja', '-DCMAKE_VS_PLATFORM_NAME=x64']
+    : windows ? ['-A', 'x64'] : ['-DCMAKE_POSITION_INDEPENDENT_CODE=ON']),
   // Match the app minimum. The fork defaults to 10.14, before std::filesystem.
   ...(process.platform === 'darwin' ? [
     '-DCMAKE_OSX_ARCHITECTURES=arm64',

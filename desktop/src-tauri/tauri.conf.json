@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Sotto",
-  "identifier": "com.sotto.app",
+  "productName": "Sotto Voice Actions",
+  "identifier": "local.sotto.voiceactions",
   "build": {
     "beforeDevCommand": "bun run dev",
     "beforeBuildCommand": "bun run build",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Sotto",
+        "title": "Sotto Voice Actions",
         "width": 1000,
         "height": 710,
         "minWidth": 1000,
@@ -26,22 +26,10 @@
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; media-src 'self' blob:"
     }
   },
-  "plugins": {
-    "updater": {
-      "requireSignedVersion": true,
-      "endpoints": [
-        "https://github.com/stofll/Sotto/releases/latest/download/latest.json"
-      ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5QzZBNThDQjVFNTk3MzkKUldRNWwrVzFqS1hHcWROTW5HUnpnVGRyQUdsOXh1K2ZSczBDU1FuUWIraDVNTWIxQjJwdk9mS2oK",
-      "windows": {
-        "installMode": "passive"
-      }
-    }
-  },
+  "plugins": {},
   "bundle": {
-    "active": true,
-    "createUpdaterArtifacts": true,
-    "publisher": "Stofl",
+    "active": false,
+    "createUpdaterArtifacts": false,
     "homepage": "https://github.com/stofll/Sotto",
     "copyright": "Copyright (c) 2026 Stofl",
     "license": "MIT",

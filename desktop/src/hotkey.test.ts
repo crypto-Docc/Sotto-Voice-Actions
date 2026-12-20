@@ -75,9 +75,10 @@ describe("hotkey formatting and platform defaults", () => {
 
   it("uses Command on macOS and Control elsewhere by default", () => {
     expect(defaultHotkey(true)).toBe("cmd+shift+space");
-    expect(defaultHotkey(false)).toBe("ctrl+shift+space");
+    expect(defaultHotkey(false)).toBe("ctrl+alt+shift+space");
     expect(hotkeyParts(undefined, true)).toEqual(["Cmd", "Shift", "Space"]);
-    expect(hotkeyParts(undefined, false)).toEqual(["Ctrl", "Shift", "Space"]);
+    expect(hotkeyParts(undefined, false)).toEqual(["Ctrl", "Alt", "Shift", "Space"]);
+    expect(hotkeyParts("ctrl+shift+space", false)).toEqual(["Ctrl", "Shift", "Space"]);
     expect(hotkeyParts("cmd+shift+k", true)).toEqual(["Cmd", "Shift", "K"]);
     expect(hotkeyParts("cmd+shift+k", false)).toEqual(["Win", "Shift", "K"]);
   });

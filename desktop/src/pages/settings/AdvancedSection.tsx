@@ -305,7 +305,7 @@ export function AdvancedSection({ config, portable, cpuOnly, waylandPasteGranted
         </div>
         <div className="vrule"/>
         <div className="set-cell advanced__history-cell">
-          <SetLabel title={t("Хранить историю")} hint={t("Записи старше указанного срока и всё, что не влезло в лимит, удаляются после каждой новой записи и при запуске приложения. 0 — без ограничения.")}/>
+          <SetLabel title={t("Хранить историю")} hint={t("Общий срок и лимит действуют на историю и журналы. 0 — без ограничения. Дубли WAV удаляются только вручную.")}/>
           <HistoryRetentionControl
             days={config?.history_retention_days ?? DEFAULT_HISTORY_RETENTION_DAYS}
             maxEntries={config?.history_max_entries ?? DEFAULT_HISTORY_MAX_ENTRIES}

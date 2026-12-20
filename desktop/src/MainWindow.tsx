@@ -3,6 +3,7 @@ import { emit } from "@tauri-apps/api/event";
 import { invoke, on, subscribe, onRecordingStateChange, type RecordingState } from "./bridge";
 import { saveConfig, STALE_REPLACEMENT_RULES, type SaveConfigChange } from "./bridge/config";
 import { getStats } from "./bridge/stats";
+import { onWake, wakeStatus, type WakeState } from "./bridge/wake";
 import type { ApiKeyStatus, AppVersionResult, ConfigResult, MicrophoneResult, ModelInfo, RuntimeStatusResult, StatsResult, UnsavedDictation } from "./bridge/types";
 import { Card, Sidebar, TitleBar, type TabId, type DownloadProgress } from "./components/Shell";
 import { Icon } from "./components/Icon";
@@ -13,6 +14,11 @@ import { shouldOfferTelemetryConsent } from "./pages/telemetrySettings";
 import { applyAccent, resolveAccent, storedAccent } from "./accent";
 
 const TelemetryConsentBanner = lazy(() => import("./pages/settings/TelemetryConsentBanner"));
+const WakePage = lazy(() => import("./pages/WakePage")
+  .then((page) => ({ default: page.WakePage }))
+  .catch(() => ({ default: () => <DataLoadingState failed onRetry={() => window.location.reload()}/> })));
+const TakePage = lazy(() => import("./pages/TakePage")
+  .catch(() => ({ default: () => <DataLoadingState failed onRetry={() => window.location.reload()}/> })));
 
 const COLLAPSE_STORAGE_KEY = "sotto.ui.sidebarCollapsed";
 const AUTO_COLLAPSE_BELOW = 1100;
@@ -112,6 +118,8 @@ function pageFor(tab: TabId, data: {
     case "text": return <TextPageLoader config={data.config} onConfigChanged={data.onConfigChanged} previewDraft={data.textPreviewDraft} onPreviewDraftChange={data.onTextPreviewDraftChange}/>;
     case "ai": return <AiPage config={data.config?.ai_processing ?? null} apiKeys={data.apiKeys} onConfigChanged={data.onConfigChanged} onNavigate={(t) => data.onNavigate(t)}/>;
     case "integrations": return <IntegrationsPage config={data.config?.ai_processing ?? null} apiKeys={data.apiKeys} onConfigChanged={data.onConfigChanged} onApiKeysChanged={data.onApiKeysChanged}/>;
+    case "wake": return <Suspense fallback={<DataLoadingState onRetry={() => window.location.reload()}/>}><WakePage/></Suspense>;
+    case "take": return <Suspense fallback={<DataLoadingState onRetry={() => window.location.reload()}/>}><TakePage/></Suspense>;
     case "history": return <HistoryPageLoader focus={data.historyFocus} config={data.config}/>;
     case "stats": return <StatsPage stats={data.stats} typingSpeedCpm={data.config?.typing_speed_cpm} onRefresh={data.onStatsRefresh}/>;
     case "info": return <InfoPage version={data.version} config={data.config} linuxInput={data.runtime?.linux_input} onConfigChanged={data.onConfigChanged} onStartOnboarding={data.onStartOnboarding} installRequested={data.updateInstallRequested} onInstallRequestHandled={data.onUpdateInstallRequestHandled}/>;
@@ -179,7 +187,27 @@ export function MainWindow() {
   useLocale();
   const [onboardingToolbar, setOnboardingToolbar] = useState<HTMLDivElement | null>(null);
   const [textPreviewDraft, setTextPreviewDraft] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabId>("settings");
+  const [runtime, setRuntime] = useState<RuntimeStatusResult | null>(null);
+  const wakeAvailable = runtime?.os === "windows" && runtime.portable === true;
+  const [requestedTab, setTab] = useState<TabId>("settings");
+  const tab = (requestedTab === "wake" || requestedTab === "take") && !wakeAvailable ? "settings" : requestedTab;
+  const [wake, setWake] = useState<WakeState | null>(null);
+  useEffect(() => {
+    if (!wakeAvailable) return;
+    let mounted = true;
+    // A state event can arrive before the initial read completes.
+    const accept = (next: WakeState) => {
+      if (mounted) setWake((current) => !current || next.revision > current.revision ? next : current);
+    };
+    const stop = onWake(accept);
+    const stopOpen = subscribe("wake-open", () => { if (mounted) setTab("wake"); });
+    void wakeStatus().then(accept).catch(() => { /* Keep any newer event. */ });
+    return () => {
+      mounted = false;
+      stopOpen();
+      stop();
+    };
+  }, [wakeAvailable]);
   // «Обновить сейчас» on the update notice: the Help page's updates card
   // installs once its check confirms the update, then clears this. Leaving
   // the page first spends it too: a later visit must not install unasked.
@@ -201,7 +229,6 @@ export function MainWindow() {
   const [stats, setStats] = useState<StatsResult | null>(null);
   const [microphones, setMicrophones] = useState<MicrophoneResult[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
-  const [runtime, setRuntime] = useState<RuntimeStatusResult | null>(null);
   const [apiKeys, setApiKeys] = useState<ApiKeyStatus>({});
   const [startup, setStartup] = useState<StartupStatus>({ models: "loading", microphones: "loading", stats: "loading", keys: "loading" });
   const [startupErrors, setStartupErrors] = useState<Record<string, string>>({});
@@ -624,7 +651,7 @@ export function MainWindow() {
       <div className={`win${collapsed && !onboardingActive ? " collapsed" : ""}`}>
         <TitleBar actionsRef={setOnboardingToolbar} collapsed={collapsed && !onboardingActive} fullWidth={onboardingActive} onToggleCollapse={onboardingActive ? undefined : toggleSidebarCollapse}/>
         <div className={`win__layout${onboardingActive ? " win__layout--onboarding" : collapsed ? " collapsed" : ""}`}>
-          {!onboardingActive && <Sidebar tab={tab} onTab={setTab} recordingState={recordingState} pipelineMode={config?.ai_processing?.pipeline_mode} loadedModel={actualModelLabel(runtime, "")} loadsOnDemand={runtime?.model_loads_on_demand} theme={theme} onToggleTheme={() => void toggleTheme()} downloadProgress={downloadProgress} collapsed={collapsed}/>}
+          {!onboardingActive && <Sidebar tab={tab} onTab={setTab} wakeAvailable={wakeAvailable} wakeListening={wake?.phase === "listening" && wake.enabled && !wake.blocked} recordingState={recordingState} pipelineMode={config?.ai_processing?.pipeline_mode} loadedModel={actualModelLabel(runtime, "")} loadsOnDemand={runtime?.model_loads_on_demand} theme={theme} onToggleTheme={() => void toggleTheme()} downloadProgress={downloadProgress} collapsed={collapsed}/>}
           <main className="win__main" data-testid="main-content">
             {!loading && !onboardingActive && <AccessibilityNotice/>}
             {unsavedDictations.map((entry) => (

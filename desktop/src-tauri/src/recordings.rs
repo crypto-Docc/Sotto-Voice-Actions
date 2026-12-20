@@ -111,6 +111,57 @@ fn wav_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+// A crash or a sharing violation can leave a saved dictation without
+// its history row. Only the recorder's timestamp-session names qualify.
+fn recording_id(path: &Path) -> Option<(u64, u64)> {
+    let (stamp, id) = path
+        .file_name()?
+        .to_str()?
+        .strip_suffix(".wav")?
+        .split_once('-')?;
+    let pair = (stamp.parse::<u64>().ok()?, id.parse::<u64>().ok()?);
+    (stamp == pair.0.to_string() && id == pair.1.to_string()).then_some(pair)
+}
+
+#[cfg(windows)]
+pub(crate) fn expire_saved(policy: crate::history::RetentionPolicy) {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return;
+    };
+    expire_in(&dir(), now.as_secs(), policy);
+}
+
+#[cfg(windows)]
+fn expire_in(folder: &Path, now: u64, policy: crate::history::RetentionPolicy) {
+    use std::os::windows::fs::MetadataExt;
+    if policy.max_age_seconds <= 0 && policy.max_entries <= 0 {
+        return;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(folder) else {
+        return;
+    };
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return;
+    }
+    let mut files = wav_files(folder)
+        .into_iter()
+        .filter_map(|path| {
+            let id = recording_id(&path)?;
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            (meta.is_file() && meta.file_attributes() & 0x400 == 0).then_some((id, path))
+        })
+        .collect::<Vec<_>>();
+    files.sort_unstable_by_key(|(id, _)| std::cmp::Reverse(*id));
+    for (index, ((stamp, _), path)) in files.into_iter().enumerate() {
+        if (policy.max_age_seconds > 0
+            && now.saturating_sub(stamp) >= policy.max_age_seconds as u64)
+            || (policy.max_entries > 0 && index >= policy.max_entries as usize)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Keep only the newest `keep` recordings.
 ///
 /// Sorted by file name, which starts with a Unix timestamp — no metadata
@@ -118,10 +169,11 @@ fn wav_files(dir: &Path) -> Vec<PathBuf> {
 /// because the session id breaks the tie.
 fn prune(dir: &Path, keep: usize) {
     let mut files = wav_files(dir);
+    files.retain(|path| recording_id(path).is_some());
     if files.len() <= keep {
         return;
     }
-    files.sort();
+    files.sort_by_key(|path| recording_id(path));
     for path in files.iter().take(files.len() - keep) {
         let _ = std::fs::remove_file(path);
     }
@@ -284,6 +336,43 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn orphan_expiry_only_targets_saved_dictations() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in [
+            "1000-1.wav",
+            "1001-1.wav",
+            "1002-1.wav",
+            "1002-10.wav",
+            "Take-test.wav",
+            "song.wav",
+        ] {
+            std::fs::write(dir.path().join(file), b"x").unwrap();
+        }
+        let mut policy = crate::history::RetentionPolicy {
+            max_age_seconds: 60,
+            max_entries: 0,
+        };
+        expire_in(dir.path(), 1060, policy);
+        assert_eq!(
+            names(dir.path()),
+            [
+                "1001-1.wav",
+                "1002-1.wav",
+                "1002-10.wav",
+                "Take-test.wav",
+                "song.wav"
+            ]
+        );
+        policy.max_entries = 1;
+        expire_in(dir.path(), 1060, policy);
+        assert_eq!(
+            names(dir.path()),
+            ["1002-10.wav", "Take-test.wav", "song.wav"]
+        );
     }
 
     #[test]

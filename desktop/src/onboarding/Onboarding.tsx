@@ -15,6 +15,7 @@ import { downloadSpaceText } from "../pages/modelAssessment";
 import { useModelAssessments } from "../pages/useModelAssessments";
 import { presetLabel } from "../pages/dictionarySets";
 import { dictationControls } from "../pages/runtimePresentation";
+import { WakeIntroduction } from "../pages/WakePage";
 import { speechLanguage, t, tPlural, useLocale } from "../i18n";
 import { onboardingExitTab, onboardingModels, onboardingStep } from "./modelChoices";
 import "./onboarding.css";
@@ -117,6 +118,11 @@ export default function Onboarding(props: OnboardingProps) {
   const { active, isReplay = false, toolbarTarget, config, models, modelsLoading, onRetryModels, microphones, microphonesLoading, runtime, progress, onConfigChanged, onRefreshModels, onNavigate, onToggleTheme, onCardShown, onEnd } = props;
   const locale = useLocale();
   const step = onboardingStep(config.onboarding_step);
+  // Keep the last saved step on either side of this Windows-only introduction.
+  // Configuration and telemetry both use the original four indices.
+  const hasWake = runtime?.os === "windows" && runtime.portable;
+  const [wakeOpen, setWakeOpen] = useState(false);
+  const stage = hasWake && wakeOpen && (step === 2 || step === 3) ? "wake" : step;
   const cloud = config.ai_processing?.pipeline_mode === "cloud";
   // A fresh installation has no speech language yet; the interface language is
   // the best guess of what the user will dictate.
@@ -149,18 +155,22 @@ export default function Onboarding(props: OnboardingProps) {
   const idle = !active && !banner && !downloading && !actions.status;
   const enabledPresets = config.text_formatting?.enabled_presets ?? [];
 
-  useEffect(() => { if (active) heading.current?.focus(); }, [active, step]);
+  useEffect(() => { if (active) heading.current?.focus(); }, [active, stage]);
+  useEffect(() => {
+    if (!active || !hasWake || step < 2) setWakeOpen(false);
+  }, [active, hasWake, step]);
   useEffect(() => {
     if (!active) {
       trackedStep.current = null;
       startedDownload.current = false;
       return;
     }
+    if (stage === "wake") return;
     const key = `${step}:${isReplay}`;
     if (trackedStep.current === key) return;
     trackedStep.current = key;
     trackUiEvent({ type: "onboarding_step_viewed", step, is_replay: isReplay });
-  }, [active, step, isReplay]);
+  }, [active, step, stage, isReplay]);
   useEffect(() => { if (!active && banner) bannerCopy.current?.focus(); }, [active, banner]);
   useEffect(() => { if (idle) onEnd(); }, [idle, onEnd]);
   useEffect(() => {
@@ -168,7 +178,7 @@ export default function Onboarding(props: OnboardingProps) {
     return () => onCardShown?.(false);
   }, [active, banner, onCardShown]);
   useEffect(() => {
-    if (!active || step !== 3) return;
+    if (!active || stage !== 3) return;
     let cancelled = false;
     void getDictionaryPresets()
       .then((sets) => {
@@ -178,7 +188,7 @@ export default function Onboarding(props: OnboardingProps) {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [active, step]);
+  }, [active, stage]);
   useEffect(() => {
     if (!active) return;
     const pause = () => setMoving(false);
@@ -233,9 +243,21 @@ export default function Onboarding(props: OnboardingProps) {
     onNavigate(onboardingExitTab(config, models, downloading));
   }
 
-  async function next() {
-    if (step !== 3) await save({ onboarding_step: step + 1 });
-    else await finish(false);
+  async function move(direction: -1 | 1) {
+    if (saving.current) return;
+    if (stage === "wake") {
+      const target = direction === 1 ? 3 : 2;
+      if (step !== target && !await save({ onboarding_step: target })) return;
+      setFailed(null);
+      setWakeOpen(false);
+    } else if (hasWake && ((step === 2 && direction === 1) || (step === 3 && direction === -1))) {
+      setFailed(null);
+      setWakeOpen(true);
+    } else if (step === 3 && direction === 1) {
+      await finish(false);
+    } else {
+      await save({ onboarding_step: step + direction });
+    }
   }
 
   async function choose(model: ModelInfo) {
@@ -316,11 +338,17 @@ export default function Onboarding(props: OnboardingProps) {
     shortcutNotice ? t("Проверьте назначение горячей клавиши.") : t("Сочетание уже работает. Можно оставить его или выбрать своё."),
     t("Включите полезные наборы терминов и проверьте поведение при старте. Всё это можно поменять позже."),
   ];
+  const total = hasWake ? 5 : 4;
+  const position = stage === "wake" ? 4 : stage === 3 ? total : stage + 1;
+  const counter = t("Шаг {p0} из {p1}", { p0: position, p1: total });
+  const title = stage === "wake" ? t("Голосовая активация") : titles[stage];
+  const lead = stage === "wake" ? t("Открывайте Skydive по ключевому слову, даже когда Sotto свёрнута в трей.") : leads[stage];
   const disk = chosen ? assessments.values[chosen.id] : undefined;
   const insufficient = !chosen?.downloaded && disk?.download?.insufficient;
   const chosenDownloading = !!chosen && inFlight.includes(chosen.id);
   const primary = busy ? t("Сохранение…")
-    : step === 3 ? t("Начать диктовать")
+    : stage === "wake" ? t("Далее")
+    : stage === 3 ? t("Начать диктовать")
     : step !== 1 || chosenDownloading ? t("Дальше")
     : !chosen?.downloaded ? (cloud ? t("Скачать и перейти на локальную") : t("Скачать и продолжить"))
     : cloud ? t("Перейти на локальную модель") : t("Дальше");
@@ -331,16 +359,16 @@ export default function Onboarding(props: OnboardingProps) {
       <button className="btn btn--ghost btn--icon" type="button" aria-label={t("Переключить тему")} onClick={onToggleTheme}><Icon name={config.theme === "light" ? "sun" : "moon"} size={15}/></button>
       <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void finish(true)}>{t("Пропустить введение")}</button>
     </div>, toolbarTarget)}
-    <div className="onboarding__stage" key={step}>
-      <div className="onboarding__progress" aria-label={t("Шаг {p0} из {p1}", { p0: step + 1, p1: 4 })}>
+    <div className="onboarding__stage" key={stage}>
+      <div className="onboarding__progress" aria-label={counter}>
         <div className="onboarding__bars" aria-hidden="true">
-          {[0, 1, 2, 3].map((index) => <span key={index} className={`onboarding__bar${index <= step ? " onboarding__bar--done" : ""}`}/>)}
+          {Array.from({ length: total }, (_, index) => <span key={index} className={`onboarding__bar${index < position ? " onboarding__bar--done" : ""}`}/>)}
         </div>
-        <span className="onboarding__counter">{t("Шаг {p0} из {p1}", { p0: step + 1, p1: 4 })}</span>
+        <span className="onboarding__counter">{counter}</span>
       </div>
       <header className="onboarding__heading">
-        <h1 ref={heading} tabIndex={-1}>{titles[step]}</h1>
-        {leads[step] && <p>{leads[step]}</p>}
+        <h1 ref={heading} tabIndex={-1}>{title}</h1>
+        {lead && <p>{lead}</p>}
       </header>
       {step === 0 && <div className="onboarding__grid">
         <Card pad="rows"><Icon name="play" size={26}/><h2>{t("Сочетание")}</h2><div className="onboarding__keys">{keys.map((key, index) => <Fragment key={`${key}-${index}`}><kbd className="kbd">{key}</kbd>{index < keys.length - 1 && <span className="onboarding__plus" aria-hidden="true">+</span>}</Fragment>)}</div><p>{shortcutNotice ?? (config.recording_mode === "push_to_talk" ? t("Говорите, удерживая сочетание. Отпустите, чтобы закончить.") : t("Одно нажатие начинает запись, второе заканчивает."))}</p></Card>
@@ -359,14 +387,15 @@ export default function Onboarding(props: OnboardingProps) {
         <p className="onboarding__note">{t("Скачивание пойдёт в фоне. «Пропустить шаг» не начинает загрузку.")}</p>
         {insufficient && <p className="inline-error" role="alert">{downloadSpaceText(disk)}</p>}
       </>}
-      {step === 2 && <div className="card-stack">
+      {stage === 2 && <div className="card-stack">
         <Card pad="rows"><div className="capture-row"><div className="set-cell"><span className="set-label">{t("Горячая клавиша")}</span><HotkeyDisplay linuxInput={runtime?.linux_input} recordingMode={config.recording_mode} hotkey={config.hotkey} onConfigChanged={onConfigChanged}/></div><div className="vrule"/><div className="set-cell"><span className="set-label">{t("Режим записи")}</span><RecordingModeSegmented hotkey={config.hotkey} value={config.recording_mode ?? "toggle"} onConfigChanged={onConfigChanged}/></div></div></Card>
         <Card pad="rows"><span className="set-label">{t("Микрофон")}</span>{microphonesLoading ? <span role="status">{t("Загрузка…")}</span>
           : <MicPicker linux={!!runtime?.linux_input} microphone={config.microphone} microphones={microphones} onConfigChanged={onConfigChanged}/>}<p>{t("Проверьте микрофон сейчас, чтобы получить системное разрешение до первой диктовки.")}</p></Card>
         {manualHint && <p className="onboarding__note">{manualHint}</p>}
         {runtime?.os === "macos" && <AccessibilityNotice/>}
       </div>}
-      {step === 3 && <div className="onboarding__final">
+      {stage === "wake" && <WakeIntroduction/>}
+      {stage === 3 && <div className="onboarding__final">
         <section className="onboarding__section">
           <div className="onboarding__section-head">
             <span className="set-label">{t("Встроенные словари")}</span>
@@ -414,9 +443,9 @@ export default function Onboarding(props: OnboardingProps) {
       </div>}
       {failed !== null && <p className="inline-error" role="alert">{t("Не удалось сохранить настройку: {p0}", { p0: failed })}</p>}
       <footer className="onboarding__actions">
-        {step > 0 && <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void save({ onboarding_step: step - 1 })}>{t("Назад")}</button>}
-        {step === 1 && <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void next()}>{t("Пропустить шаг")}</button>}
-        <button className="btn btn--primary" type="button" disabled={busy || (step === 1 && (modelsLoading || !chosen || !!insufficient))} onClick={() => void (step === 1 ? begin() : next())}>{primary}</button>
+        {step > 0 && <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void move(-1)}>{t("Назад")}</button>}
+        {step === 1 && <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void move(1)}>{t("Пропустить шаг")}</button>}
+        <button className="btn btn--primary" type="button" disabled={busy || (step === 1 && (modelsLoading || !chosen || !!insufficient))} onClick={() => void (step === 1 ? begin() : move(1))}>{primary}</button>
       </footer>
     </div>
     <svg className="onboarding__waves" viewBox="0 0 1440 600" preserveAspectRatio="none" aria-hidden="true">

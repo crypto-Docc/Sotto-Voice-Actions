@@ -4572,6 +4572,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sotto-skydive-mic"
+version = "0.1.0"
+dependencies = [
+ "windows 0.61.3",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "sottoctl"
 version = "0.1.0"
 dependencies = [

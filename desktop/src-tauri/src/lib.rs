@@ -66,6 +66,30 @@ mod overlay_notch;
 mod overlay_preferences;
 mod paste_target;
 mod portable;
+#[cfg(windows)]
+mod skydive_audio;
+#[cfg(windows)]
+mod skydive_launch;
+#[cfg(windows)]
+mod skydive_panel;
+#[cfg(windows)]
+mod skydive_watch;
+#[cfg(windows)]
+mod mic_session;
+#[cfg(windows)]
+mod takes;
+#[cfg(windows)]
+mod take_commands;
+#[cfg(windows)]
+mod voice_actions;
+#[cfg(windows)]
+mod wake_capture;
+#[cfg(windows)]
+mod wake_context;
+#[cfg(windows)]
+mod wake_journal;
+#[cfg(windows)]
+mod wake_worker;
 mod recordings;
 mod redaction;
 mod release_notes;
@@ -1637,7 +1661,6 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         // Rust commands own their native dialogs and file filters.
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(crate::window_state::handle)
@@ -1798,6 +1821,12 @@ pub fn run() {
                 engine_current_model,
             );
             app.manage(engine_state);
+            #[cfg(windows)]
+            {
+                wake_journal::install(app.handle());
+                wake_journal::start_maintenance(app.handle());
+                voice_actions::install(app.handle());
+            }
             app.manage(dictation_recovery::Recovery::default());
             // Before any recording can duck again: queued first on the worker.
             crate::output_volume::recover();
@@ -1859,6 +1888,32 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            voice_actions::wake_status,
+            #[cfg(windows)]
+            take_commands::take_start,
+            #[cfg(windows)]
+            take_commands::take_folder,
+            #[cfg(windows)]
+            take_commands::take_reveal,
+            #[cfg(windows)]
+            voice_actions::wake_configure,
+            #[cfg(windows)]
+            voice_actions::wake_variants,
+            #[cfg(windows)]
+            voice_actions::wake_probe,
+            #[cfg(windows)]
+            voice_actions::cancel_wake_probe,
+            #[cfg(windows)]
+            take_commands::take_list,
+            #[cfg(windows)]
+            take_commands::take_delete,
+            #[cfg(windows)]
+            voice_actions::wake_reconnect,
+            #[cfg(windows)]
+            wake_journal::wake_journal,
+            #[cfg(windows)]
+            wake_journal::clear_wake_journal,
             audio_file::pick_audio_file,
             audio_file::transcribe_audio_file,
             audio_file::cancel_audio_file,

@@ -4,23 +4,19 @@ Sotto performs local transcription by default. Cloud speech-to-text and LLM form
 
 ## Product telemetry
 
-Telemetry is enabled by default and can be turned off at any time in **Settings → Advanced → Telemetry**. Turning it off takes effect at once; re-enabling it shows an explanation of the collected events first.
+Voice Actions B8 defaults to **telemetry off**. You can opt in or turn it off in **Settings → Advanced → Telemetry**. A saved choice to enable telemetry carries over when you update.
 
-After the first successful dictation on an installation without a stored telemetry choice, the main window shows a one-time notice explaining what is sent, with buttons to keep it on or disable it. Choosing either option stores the decision; closing the notice hides it until the next launch.
-
-The Rust process sends a small allow-listed set of de-identified usage events directly to PostHog Cloud EU. Events use a random installation ID; they are not derived from an account, username, hostname, MAC address, path, or hardware fingerprint.
+Only builds with an ingest token can send events. With your permission, the Rust process sends a limited set of usage events directly to PostHog Cloud EU. A random installation ID links these events without using an account, username, hostname, MAC address, path, or hardware fingerprint.
 
 Events include the application version and release channel. Known cloud service names are classified locally from the request endpoint; unknown services are reported as `custom`, without transmitting the endpoint.
 
 Telemetry does not send transcript text, formatted output, prompts, clipboard contents, audio, filenames, filesystem paths, usernames, hostnames, API keys, provider responses, microphone names, focused-window details, or raw errors.
 
-At startup Sotto reports the system language from a fixed list, whether a translation is available, the resolved interface language and whether it was chosen automatically. It does not send the full system locale. Brazilian and European Portuguese and the two Chinese writing systems have separate labels.
+With telemetry enabled at startup, Sotto reports the system language from a fixed list, whether a translation is available, the resolved interface language and whether it was chosen automatically. It omits the full system locale.
 
-While telemetry is on, Sotto records when the notice appears, when you open the explanation or dismiss the notice, and when you choose to keep telemetry on. Re-enabling telemetry also records a decision. Decisions include where you made the choice, the interface language and ranges for lifetime dictations and days since the first dictation, based on local statistics.
+Sotto can report your choice to enable telemetry, including where you made that choice, the interface language and ranges for lifetime dictations and days since the first dictation. Opening the explanation while telemetry is off sends nothing.
 
-Turning telemetry off in the app stops new ordinary events and delivery attempts immediately. A request already in progress may still complete. Separately, Sotto makes one final attempt to report the change to PostHog, as described in **What telemetry sends**.
-
-The final report includes the decision details, time, app version and release channel, OS, architecture and the same random installation ID. This links the decision to earlier events. Sotto never queues or retries this request. Turning telemetry off does not retract events already sent. Pending ordinary events can resume delivery if you turn telemetry back on.
+Turning telemetry off stops new collection and delivery attempts and clears the pending queue. Sotto sends no final notification. A request already in progress may still complete, and turning telemetry off cannot retract events already sent.
 
 See [telemetry.md](telemetry.md) for the versioned event contract. That file also contains maintainer-only deployment details and is not a substitute for a privacy notice.
 
@@ -31,7 +27,7 @@ The application may contact:
 - the configured cloud STT or LLM provider, sending the audio/text required by that provider (Gemini cloud STT requests ask Google not to store the interaction);
 - the model hosting endpoint used by the model downloader;
 - GitHub Releases for automatic and manual update checks in installed release builds, for an update download after the user requests installation, and for release notes before installation or after an upgrade when they are not cached;
-- PostHog Cloud EU for telemetry while enabled and one final opt-out report when disabled in the app, if the build includes an ingest token.
+- PostHog Cloud EU only with telemetry enabled and an ingest token in the build.
 
 For OpenCode Go, each connection check or text formatting operation sends a fresh random session ID. Retries and chunks of the same operation share that ID so the provider can route related requests together.
 
@@ -65,9 +61,37 @@ A response rejected by these checks or by excessive word loss is not discarded. 
 
 History, settings, telemetry outbox data, and optional audio recordings are stored locally by the application. To request help, share only the minimum redacted logs needed to reproduce a problem.
 
+### Retention in Voice Actions B8
+
+History defaults to 30 days and 1,000 entries. Both limits apply independently to each of three stores, so entries expire when they reach the age limit or fall outside the newest allowed count. Setting either limit to zero removes only that limit.
+
+- **Dictation history** includes saved text and links to optional dictation recordings.
+- **Diagnostic logs** count timestamped entries across `app.log` and its three rotated archives together. The separate 5 MiB rotation threshold still applies. Cleanup discards entries without a readable timestamp if either limit applies.
+- **Voice activation journal** keeps at most 50 events in memory, even with both limits set to zero. It stores event IDs, times and types without audio, recognized text or matched names. Quitting clears it.
+
+The age limit also caps daily usage counters, daily model failure counts and queued telemetry. Daily buckets expire together at the start of the cutoff day, so some counts may disappear up to one day early. Lifetime numeric totals without a daily breakdown, preferences, models and manually exported files are independent of history.
+
+Sotto checks retention at startup, when you change the limits and once a minute while running. If the settings cannot be read, that check skips cleanup. Automatic cleanup leaves old backups and copies you made elsewhere untouched.
+
+### Voice activation and manual recording on portable Windows
+
+Continuous listening is off by default. When enabled, it uses a temporary local audio buffer and a local speech model, even in the tray. Other voices or media can trigger a match.
+
+The two modes are **Balanced** (default) and **Expanded** (formerly **Sensitive**). Expanded accepts more pronunciation variants for names with at least five letters. Speech detection, noise suppression and **Correct similar words** are on by default, with sensitivity set to automatic (0).
+
+You can exclude individual variants or turn off **Correct similar words** for exact matches. If you previously selected **Strict**, Sotto loads **Balanced** with **Correct similar words** turned off.
+
+With continuous listening off, the one-time check listens for up to seven seconds. It shows the matching name from your list without displaying the raw transcript or starting Skydive. Neither mode saves the sampled audio or transcript to history, recordings or the journal.
+
+A live match can open Skydive and start a separate conversation. Skydive may send voice and screen content to OpenAI and use paid credits or quota. Stop the conversation in Skydive itself.
+
+Starting a manual recording saves a WAV under `data\Skydive\FL Studio\Takes` by default. You can delete individual takes in **Audio recording**. History limits and clearing history leave these files in place. Deleting a take breaks references to that file in FL Studio and leaves separate copies untouched.
+
+### Dictation and other local data
+
 The optional [`sotto` command line](cli.md) reads saved dictations on request within your history limits. It uses no telemetry or network service. Its output, search arguments and dictionary drafts may contain private text. Check how your terminal and any agent you use handle this data.
 
-Audio recordings are off by default. When **Settings → Advanced → Save audio recordings** is on, every dictation is kept as a WAV file in the `recordings` folder and can be played from History. The newest 50 are kept unless you choose another limit.
+Dictation recordings are off by default. When **Settings → Advanced → Save audio recordings** is on, every dictation is kept as a WAV file in the `recordings` folder and can be played from History. The newest 50 are kept unless you choose another limit.
 
 A recording is deleted with its History entry: when you delete the entry, clear History, or the History retention limits remove it. A cancelled dictation's recording is deleted as well. A dictation that produced no text or failed to transcribe has no History entry, so its recording stays in the folder until the recordings limit removes it or you delete it there.
 
@@ -107,6 +131,10 @@ Model cards take their speed from measurements bundled with the application and 
 
 ### Where data is stored
 
+Portable Voice Actions B8 stores the profile in `data` next to `SottoVoiceActions.exe`. Windows Credential Manager stores provider keys separately under the `sotto-voice-actions` service. See the [Voice Actions guide](../voice-actions/README.md) for updates and backups.
+
+The following table describes standard installations of the original Sotto.
+
 | Data | Windows | macOS |
 | --- | --- | --- |
 | Settings (`config.json`) | `%APPDATA%\com.sotto.app` | `~/Library/Application Support/com.sotto.app` |
@@ -116,7 +144,7 @@ Model cards take their speed from measurements bundled with the application and 
 
 On Windows, while other apps are ducked during a recording, `output-duck.json` in the history folder lists their audio-session identifiers, which include the executable path, and their volumes. It is removed when the volume comes back. After a crash, an entry whose app is not playing stays until a later start or recording finds that app, for at most seven days.
 
-A portable copy keeps everything except API keys in the `data` folder next to `Sotto.exe`; see [Portable version](portable.md).
+For the original portable Sotto, see [Portable version](portable.md).
 
 Automatic migration from builds up to 0.1.3 has been retired. The app no longer discovers or moves `~/.speech_to_text` automatically, imports Python-era `stats.json` / `history.json`, or retrieves keys from the `speech-to-text` service. Those sources remain untouched during normal startup; existing data in the current locations continues to work.
 
@@ -124,7 +152,9 @@ If you still use one of those old builds, first launch [v0.3.1](https://github.c
 
 ### Removing all data
 
-On Windows, uninstall Sotto and select the option to delete application data. The uninstaller then removes everything in the table above, including API keys and the folders left by builds up to 0.1.3. Without that option, and during updates, all data is kept.
+For portable Voice Actions, quit the app and its recorder before removing the portable folder. Remove any saved Voice Actions credentials separately in Windows Credential Manager and review any profile backups you kept, including `portable\ProfileBackups`.
+
+For the original Windows installation, uninstall Sotto and select the option to delete application data. The uninstaller then removes everything in the table above, including API keys and the folders left by builds up to 0.1.3. Without that option, and during updates, all data is kept.
 
 On macOS, move Sotto to the Trash, then delete the folders in the table above, `~/.speech_to_text` if it still exists, and the `sotto` and `speech-to-text` items in Keychain Access.
 

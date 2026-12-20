@@ -1,6 +1,6 @@
-/** Sending is on by default unless explicitly disabled (`false`). */
+/** Sending requires explicit consent. */
 export function isTelemetryEnabled(value: boolean | undefined): boolean {
-  return value !== false;
+  return value === true;
 }
 
 /** `true` or `false` in config means the user has already answered. */

@@ -1,0 +1,25 @@
+.take-page .card-head__text { flex: 1 1 240px; }
+.take-page [role="alert"] { margin-top: var(--pad-3); color: var(--err); font-size: 13px; }
+.take-limit,
+.take-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pad-2);
+  color: var(--ink-dim);
+  font: 400 13px/1.45 var(--font-sans);
+}
+.take-limit svg,
+.take-hint svg { flex: none; margin-top: 2px; color: var(--ink-mute); }
+.take-limit { border-top: 1px solid var(--line); padding-top: var(--pad-3); }
+.take-path {
+  color: var(--ink-dim);
+  font: 400 12px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.take-library ul { margin: 12px 0 0; padding: 0; max-height: 215px; overflow-y: auto; }
+.take-library li { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.take-library li span { flex: 1; overflow-wrap: anywhere; }
+.take-library small { color: var(--ink-dim); }
+.take-library [role="alert"] { color: var(--err); }

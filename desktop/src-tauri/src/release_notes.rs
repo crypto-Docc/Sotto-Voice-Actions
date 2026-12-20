@@ -195,7 +195,7 @@ pub async fn get_whats_new(
     manual: Option<bool>,
 ) -> Result<Option<ReleaseNotes>, String> {
     let manual = manual.unwrap_or(false);
-    if cfg!(debug_assertions) && !manual {
+    if crate::portable::data_dir().is_some() || (cfg!(debug_assertions) && !manual) {
         return Ok(None);
     }
     let version = app.package_info().version.to_string();

@@ -21,7 +21,7 @@ export function supportsNativeTriggers(linux = isLinux()): boolean {
 }
 
 export function defaultHotkey(macos = isMacOS()): string {
-  return macos ? "cmd+shift+space" : "ctrl+shift+space";
+  return macos ? "cmd+shift+space" : "ctrl+alt+shift+space";
 }
 
 export const DEFAULT_HOTKEY = defaultHotkey();

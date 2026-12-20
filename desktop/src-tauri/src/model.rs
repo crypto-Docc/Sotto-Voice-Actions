@@ -1363,8 +1363,8 @@ fn definition(model_id: &str) -> Result<&'static ModelDefinition, String> {
 
 /// Retained for the Windows uninstaller only.
 #[cfg(windows)]
-const LEGACY_CACHE_DIR: &str = "whisper-desktop";
-const CACHE_DIR: &str = "sotto";
+const LEGACY_CACHE_DIR: &str = "sotto-voice-actions-legacy";
+const CACHE_DIR: &str = "sotto-voice-actions";
 
 #[cfg(desktop)]
 pub fn models_dir() -> Result<PathBuf, String> {

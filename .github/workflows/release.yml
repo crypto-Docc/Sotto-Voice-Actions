@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   resolve:
+    if: github.repository == 'stofll/Sotto'
     name: Resolve release tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5

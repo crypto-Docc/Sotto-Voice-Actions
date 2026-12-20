@@ -14,12 +14,12 @@ const PIPELINE_LABEL = (): Record<string, string> => ({
   cloud: t("Облако"),
 });
 
-export type TabId = "settings" | "models" | "text" | "ai" | "integrations" | "history" | "stats" | "info";
+export type TabId = "settings" | "models" | "text" | "ai" | "integrations" | "wake" | "take" | "history" | "stats" | "info";
 
 type NavItem = { id: TabId; label: string; icon: string; count?: number };
 type NavGroup = { id: string; label: string; items: NavItem[] };
 
-export const NAV_GROUPS = (): NavGroup[] => ([
+export const NAV_GROUPS = (wakeAvailable = false): NavGroup[] => ([
   { id: "core", label: t("Основное"), items: [
     { id: "settings", label: t("Настройки"), icon: "sliders" },
     { id: "models", label: t("Модели"), icon: "cpu" },
@@ -30,6 +30,10 @@ export const NAV_GROUPS = (): NavGroup[] => ([
   ] },
   { id: "integrations", label: t("Интеграции"), items: [
     { id: "integrations", label: t("Провайдеры и ключи"), icon: "server" },
+    ...(wakeAvailable ? [
+      { id: "wake" as const, label: t("Голосовая активация"), icon: "mic" },
+      { id: "take" as const, label: t("Запись звука"), icon: "headphones" },
+    ] : []),
   ] },
   { id: "data", label: t("Данные"), items: [
     { id: "history", label: t("История"), icon: "clock" },
@@ -205,7 +209,7 @@ export function StatusPill({ state, pipelineMode, loadedModel, loadsOnDemand, do
   );
 }
 
-export function Sidebar({ tab, onTab, recordingState, pipelineMode, loadedModel, loadsOnDemand, theme, onToggleTheme, downloadProgress, collapsed: sidebarCollapsed }: { tab: TabId; onTab: (tab: TabId) => void; recordingState?: RecordingState; pipelineMode?: string; loadedModel?: string | null; loadsOnDemand?: boolean; theme: "dark" | "light"; onToggleTheme: () => void; downloadProgress?: DownloadProgress | null; collapsed?: boolean }) {
+export function Sidebar({ tab, onTab, wakeAvailable, wakeListening, recordingState, pipelineMode, loadedModel, loadsOnDemand, theme, onToggleTheme, downloadProgress, collapsed: sidebarCollapsed }: { tab: TabId; onTab: (tab: TabId) => void; wakeAvailable?: boolean; wakeListening?: boolean; recordingState?: RecordingState; pipelineMode?: string; loadedModel?: string | null; loadsOnDemand?: boolean; theme: "dark" | "light"; onToggleTheme: () => void; downloadProgress?: DownloadProgress | null; collapsed?: boolean }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
       const saved = window.localStorage.getItem("sotto.nav.collapsed");
@@ -225,7 +229,7 @@ export function Sidebar({ tab, onTab, recordingState, pipelineMode, loadedModel,
   return (
     <aside className="win__sidebar">
       <nav className="nav" aria-label={t("Разделы")}>
-        {NAV_GROUPS().map((group) => {
+        {NAV_GROUPS(wakeAvailable).map((group) => {
           const active = group.items.some((item) => item.id === tab);
           const isCollapsed = collapsed[group.id] && !active;
           return (
@@ -237,10 +241,15 @@ export function Sidebar({ tab, onTab, recordingState, pipelineMode, loadedModel,
               <div className="nav__group-items" data-collapsed={isCollapsed ? "true" : "false"}>
                 <div>
                   {group.items.map((item) => {
+                    const listening = item.id === "wake" && wakeListening;
+                    const label = listening ? `${item.label} · ${t("Слушаю")}` : item.label;
                     const button = (
-                      <button key={item.id} data-testid={`nav-${item.id}`} className="nav__item" aria-selected={tab === item.id} onClick={() => onTab(item.id)}>
+                      <button key={item.id} data-testid={`nav-${item.id}`} className="nav__item" aria-label={item.id === "wake" ? label : undefined} aria-selected={tab === item.id} onClick={() => onTab(item.id)}>
                         <span style={{ color: tab === item.id ? "var(--accent)" : "var(--ink-mute)", display: "flex" }}><Icon name={item.icon} size={15}/></span>
                         <span>{item.label}</span>
+                        {listening && <span aria-hidden="true" style={{ position: "absolute", display: "flex", right: sidebarCollapsed ? 0 : "var(--pad-3)", top: sidebarCollapsed ? "var(--pad-2)" : undefined }}>
+                          <StatusDot color="var(--ink-dim)"/>
+                        </span>}
                         {item.count != null && <span className="nav__count">{item.count}</span>}
                       </button>
                     );
@@ -248,7 +257,7 @@ export function Sidebar({ tab, onTab, recordingState, pipelineMode, loadedModel,
                     // bubble. Expanded, the name is right there — a hint that
                     // repeats what is written is noise.
                     return sidebarCollapsed
-                      ? <Hint key={item.id} text={item.label} className="hint-anchor--block">{button}</Hint>
+                      ? <Hint key={item.id} text={label} className="hint-anchor--block">{button}</Hint>
                       : button;
                   })}
                 </div>

@@ -96,3 +96,27 @@ desktop/src-tauri/sotto.db
 # Browser UI test artifacts (traces, screenshots and reports).
 test-results/
 xtask/target/
+
+# Voice Actions. Never publish portable installations or user profiles.
+portable/
+SottoVoiceActions/
+ProfileBackups/
+.sotto-tools/
+/voice-actions/design/
+**/data/wake.json
+**/data/Skydive/
+*.db-wal
+*.db-shm
+*.sqlite*
+*.[wW][aA][vV]
+*.wav.*
+*.part
+*.pcm
+*.pdb
+/data/
+/voice-actions/data/
+/desktop/src-tauri/data/
+*.exe
+*.dll
+*.zip
+*.bundle

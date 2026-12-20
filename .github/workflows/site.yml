@@ -146,8 +146,9 @@ jobs:
     # from any branch, and the checkout below takes `github.sha`, so without
     # this a manual run would ship an arbitrary branch to production.
     if: >-
-      github.event_name == 'release'
-      || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+      github.repository == 'stofll/Sotto' &&
+      (github.event_name == 'release'
+      || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main'))
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10

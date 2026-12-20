@@ -41,7 +41,7 @@ fn migrate_provider_urls(config: &mut Value) {
 #[cfg(target_os = "macos")]
 const DEFAULT_HOTKEY: &str = "cmd+shift+space";
 #[cfg(not(target_os = "macos"))]
-const DEFAULT_HOTKEY: &str = "ctrl+shift+space";
+const DEFAULT_HOTKEY: &str = "ctrl+alt+shift+space";
 
 // The application permits one process, but settings and hotkey commands can
 // run concurrently. Serialize their entire read-modify-write operation.
@@ -782,6 +782,10 @@ fn save_config_locked(
         }
     }
     apply_runtime_config(app, &saved, &patch);
+    #[cfg(windows)]
+    if cloud_before != cloud_after || patch.get("microphone").is_some() {
+        crate::voice_actions::input_changed(app);
+    }
 
     if !cloud_after && (device_before != device_after || cloud_before) {
         // Nothing to reload if no model is loaded — whatever loads next
@@ -849,6 +853,8 @@ fn apply_runtime_config(app: &AppHandle, saved: &Value, patch: &Value) {
     // lock, so a prune never runs with a policy a later save has replaced.
     if crate::history::RetentionPolicy::is_changed_by(patch) {
         let retention = crate::history::RetentionPolicy::from_config(saved);
+        #[cfg(windows)]
+        crate::wake_journal::apply_retention(app, retention);
         let state = app.state::<crate::state::AppState>();
         let pruned = crate::history::prune(&crate::mutex_recover::lock(&state.db), retention);
         match pruned {

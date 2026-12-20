@@ -15,7 +15,25 @@ pub(crate) fn tray_menu(
 ) -> Result<Menu<tauri::Wry>, Box<dyn std::error::Error>> {
     let quit_item = MenuItem::with_id(app, "quit", crate::ui_text::t("Выход"), true, None::<&str>)?;
     #[cfg(windows)]
-    let menu = Menu::with_items(app, &[&quit_item])?;
+    let menu = if crate::portable::data_dir().is_some() {
+        let wake = MenuItem::with_id(
+            app,
+            "wake",
+            crate::ui_text::t("Голосовая активация"),
+            true,
+            None::<&str>,
+        )?;
+        let stop = MenuItem::with_id(
+            app,
+            "wake-stop",
+            crate::ui_text::t("Выключить ожидание слова"),
+            true,
+            None::<&str>,
+        )?;
+        Menu::with_items(app, &[&wake, &stop, &quit_item])?
+    } else {
+        Menu::with_items(app, &[&quit_item])?
+    };
     #[cfg(not(windows))]
     let menu = {
         let open_item = MenuItem::with_id(app, "open", "Sotto", true, None::<&str>)?;
@@ -62,10 +80,20 @@ pub fn build_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Erro
 
     TrayIconBuilder::with_id("main-tray")
         .icon(tray_icon_image())
-        .tooltip("Sotto")
+        .tooltip("Sotto Voice Actions")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
+            #[cfg(windows)]
+            match event.id.as_ref() {
+                "wake" => {
+                    use tauri::Emitter;
+                    let _ = crate::show_main_window(app);
+                    let _ = app.emit_to("main", "wake-open", ());
+                }
+                "wake-stop" => crate::voice_actions::stop_from_tray(app),
+                _ => (),
+            }
             #[cfg(not(windows))]
             if event.id.as_ref() == "open" {
                 let _ = crate::show_main_window(app);

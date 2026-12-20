@@ -5,7 +5,7 @@
 use crate::audio_resampler::AudioResampler;
 use crate::audio_samples::{convert_samples, mono_samples};
 pub use crate::audio_samples::{i16_to_f32, u8_to_f32};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -122,6 +122,8 @@ pub struct AudioRecorder {
     capture_error: Arc<Mutex<Option<String>>>,
     first_frame_ms: Arc<AtomicU64>,
     audio_buffer: Arc<Mutex<Vec<f32>>>, // Arc — callback needs 'static + Send
+    /// A dedicated tap-only recorder counts samples without retaining a recording.
+    tap_only_offset: Option<Arc<AtomicUsize>>,
     /// An audio tap for the live preview. The full recording accumulates in
     /// `audio_buffer` as before — this queue merely duplicates chunks along the
     /// way. Bounded and non-blocking: the preview is allowed to fall behind and
@@ -170,12 +172,20 @@ impl AudioRecorder {
             capture_error: Arc::new(Mutex::new(None)),
             first_frame_ms: Arc::new(AtomicU64::new(u64::MAX)),
             audio_buffer: Arc::new(Mutex::new(Vec::new())),
+            tap_only_offset: None,
             level_ema_bits: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             live_tap: Arc::new(Mutex::new(None)),
             tap_sample_rate: AtomicU32::new(0),
             stream: Mutex::new(None),
             config,
         })
+    }
+
+    /// Attach the bounded tap before starting. Stop never returns buffered audio.
+    pub(crate) fn new_tap_only(config: AudioConfig) -> Result<Self, String> {
+        let mut recorder = Self::new(config)?;
+        recorder.tap_only_offset = Some(Arc::new(AtomicUsize::new(0)));
+        Ok(recorder)
     }
 
     /// Start the cpal input stream. Idempotent within a single recording
@@ -263,7 +273,11 @@ impl AudioRecorder {
         // reserved again here rather than regrown in the capture callback.
         let mut buffer = crate::mutex_recover::lock(&self.audio_buffer);
         buffer.clear();
-        buffer.reserve(self.buffer_capacity());
+        if let Some(offset) = &self.tap_only_offset {
+            offset.store(0, Ordering::Relaxed);
+        } else {
+            buffer.reserve(self.buffer_capacity());
+        }
         drop(buffer);
 
         // Arc references for the callback closure. The callback MUST be
@@ -427,6 +441,7 @@ impl AudioRecorder {
     fn capture_sinks(&self) -> CaptureSinks {
         CaptureSinks {
             buffer: Arc::clone(&self.audio_buffer),
+            tap_only_offset: self.tap_only_offset.clone(),
             level_bits: Arc::clone(&self.level_ema_bits),
             live_tap: Arc::clone(&self.live_tap),
             resampler: Arc::clone(&self.resampler),
@@ -581,6 +596,7 @@ pub struct LiveChunk {
 #[derive(Clone)]
 struct CaptureSinks {
     buffer: Arc<Mutex<Vec<f32>>>,
+    tap_only_offset: Option<Arc<AtomicUsize>>,
     level_bits: Arc<AtomicU32>,
     live_tap: Arc<Mutex<Option<std::sync::mpsc::SyncSender<LiveChunk>>>>,
     resampler: Arc<Mutex<Option<AudioResampler>>>,
@@ -594,6 +610,7 @@ impl Default for CaptureSinks {
     fn default() -> Self {
         Self {
             buffer: Default::default(),
+            tap_only_offset: None,
             level_bits: Default::default(),
             live_tap: Default::default(),
             resampler: Default::default(),
@@ -609,6 +626,17 @@ fn append_samples(sinks: &CaptureSinks, samples: &[f32]) {
         return;
     }
     let tap = crate::mutex_recover::lock(&sinks.live_tap);
+    if let Some(counter) = &sinks.tap_only_offset {
+        // Count even dropped chunks so a consumer can discard interrupted speech.
+        let offset = counter.fetch_add(samples.len(), Ordering::Relaxed);
+        if let Some(tx) = tap.as_ref() {
+            let _ = tx.try_send(LiveChunk {
+                offset,
+                samples: samples.to_vec(),
+            });
+        }
+        return;
+    }
     let mut buffer = crate::mutex_recover::lock(&sinks.buffer);
     if let Some(tx) = tap.as_ref() {
         let _ = tx.try_send(LiveChunk {
@@ -1036,6 +1064,23 @@ mod tests {
         let preview: Vec<f32> = rx.try_iter().flat_map(|chunk| chunk.samples).collect();
         assert_eq!(captured.len(), 16_000);
         assert_eq!(captured, preview);
+    }
+
+    #[test]
+    fn tap_only_keeps_offsets_across_overflow_without_buffering_audio() {
+        let recorder = AudioRecorder::new_tap_only(AudioConfig::default()).unwrap();
+        let rx = recorder.attach_live_tap(1);
+        let sinks = recorder.capture_sinks();
+        for _ in 0..1000 {
+            append_samples(&sinks, &[0.2; 160]);
+        }
+        assert_eq!(rx.try_recv().unwrap().offset, 0);
+        append_samples(&sinks, &[0.3; 160]);
+        let next = rx.try_recv().unwrap();
+        assert_eq!(next.offset, 160_000);
+        assert_eq!(next.samples, vec![0.3; 160]);
+        assert_eq!(sinks.buffer.lock().unwrap().capacity(), 0);
+        assert!(recorder.stop().unwrap().is_none());
     }
 
     /// The core invariant: the preview may fall behind, the dictation may not.

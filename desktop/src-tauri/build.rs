@@ -9,6 +9,19 @@ mod sherpa;
 /// `bridge/window-capabilities.test.ts` keeps this list, the handler and the
 /// grants in step.
 const APP_COMMANDS: &[&str] = &[
+    "wake_status",
+    "take_start",
+    "take_folder",
+    "take_reveal",
+    "wake_configure",
+    "wake_variants",
+    "wake_probe",
+    "cancel_wake_probe",
+    "take_list",
+    "take_delete",
+    "wake_reconnect",
+    "wake_journal",
+    "clear_wake_journal",
     "pick_audio_file",
     "transcribe_audio_file",
     "cancel_audio_file",

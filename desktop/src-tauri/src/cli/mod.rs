@@ -33,7 +33,7 @@ fn portable_profile_dir() -> Option<PathBuf> {
 
 impl Profile {
     fn load(dir: Option<&PathBuf>) -> Result<Self> {
-        const ID: &str = "com.sotto.app";
+        const ID: &str = "local.sotto.voiceactions";
         let (config_dir, data_dir) = if let Some(dir) = dir.cloned().or_else(portable_profile_dir) {
             (dir.clone(), dir)
         } else {

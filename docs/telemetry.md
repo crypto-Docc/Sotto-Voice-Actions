@@ -2,13 +2,15 @@
 
 > **Maintainer reference.** This document records the implementation contract and deployment controls. For the user-facing privacy summary, use [privacy.md](privacy.md). Keep ingest tokens and other secrets out of the repository, issues, and pull requests.
 
-Sotto sends privacy-minimized product events from the Rust process directly to PostHog Cloud EU. There is no browser analytics SDK, UI autocapture, session replay, exception capture, or click tracking.
+Voice Actions B8 defaults to **off**. Capture and delivery require both a build with an ingest token and a saved JSON boolean `"telemetry_enabled": true`. An existing explicit opt-in remains effective across updates.
 
-Telemetry is enabled by default (opt-out): a missing `telemetry_enabled` key means on, while an explicit `false` keeps capture and delivery off. Enabling or disabling takes effect immediately for new capture and delivery. A `config.json` that cannot be read or parsed at startup leaves capture and delivery off for that run, because an unreadable file cannot prove the user left telemetry on; a missing file is not this case and still loads as an empty, opt-out-defaulted configuration.
+With consent, the Rust process sends allow-listed product events directly to PostHog Cloud EU. There is no browser analytics SDK, UI autocapture, session replay, exception capture, or click tracking.
 
-Disabling does not remove already delivered events or delete the durable local outbox. Enabling resumes delivery of pending rows.
+At startup, a missing file, missing key, non-boolean value or explicit `false` leaves telemetry off and triggers cleanup of the local outbox. If Sotto cannot read or parse the configuration, it blocks capture and delivery and skips that cleanup.
 
-Outside the introduction, an installation without a stored `telemetry_enabled` boolean shows a one-time notice in the main window after the first successful transcription, sharing the explanation dialog with Advanced settings so the user can review the event contract and either keep telemetry on or turn it off. See [Privacy](privacy.md) for the user-facing flow.
+Disabling closes the delivery gate, ends the current usage session, invalidates queued events and batches already read from SQLite, and attempts to clear `telemetry_outbox`. There is no final request. An in-flight request may still complete, and previously delivered events remain with the receiver.
+
+Re-enabling requires a successful outbox cleanup first. If cleanup fails, the live gate stays closed so stale events cannot be replayed on that transition.
 
 Both settings live in `config.json` (`telemetry_enabled`, `telemetry_session_timeout_minutes`) and are written through the ordinary `save_config` merge patch, which re-syncs the live capture gate before it returns — there is no separate telemetry command and no restart is needed.
 
@@ -18,7 +20,7 @@ A timeout outside the supported range is clamped, never rejected: a hand-edited 
 
 ## Release configuration
 
-The public PostHog project ingest token is compiled into a release build:
+The example below describes a standard Tauri release build. For the portable Windows package, follow the [Voice Actions build instructions](../voice-actions/README.md). Supplying a public PostHog project ingest token at compile time enables the delivery capability only. Users must still opt in.
 
 ```powershell
 $env:SOTTO_POSTHOG_API_KEY = "phc_..."
@@ -37,7 +39,7 @@ Because the token is a compile-time input, a build that misses it cannot be repa
 
 The release workflow reads the same variable from a repository secret. It has no equivalent guard and can ship a build without telemetry if the secret is absent. Check the repository's release configuration rather than treating this document as evidence that a secret is present. See [RELEASE.md](RELEASE.md).
 
-Without a token no events are queued and neither the delivery worker nor the session watcher starts. Initialization still reads or creates the random installation ID in SQLite; it does not eliminate all database access.
+Without a token no events are queued and neither the delivery worker nor the session watcher starts. Initialization still reads or creates the random installation ID in SQLite and can clear an old outbox.
 
 The v1 endpoint is fixed to `https://eu.i.posthog.com/capture/`. Every event sets `$process_person_profile: false` and `$geoip_disable: true`.
 
@@ -47,13 +49,13 @@ In the PostHog project, also disable IP capture and keep autocapture, session re
 
 The application generates a random UUIDv4 installation ID and stores it in SQLite table `telemetry_meta`. It is not derived from an account, username, hostname, MAC address, path, or hardware fingerprint. The ID is used as PostHog `distinct_id` so unique installations and retention can be measured.
 
-Events first enter `telemetry_outbox`. Delivery preserves the original event time as an ISO 8601 UTC `timestamp`, including after offline delivery, retries and process restarts. Delivery uses a stable `$insert_id`, a 15-second HTTP timeout, bounded exponential retry for network errors, HTTP 429 and 5xx responses, and drops permanent 4xx payload errors.
+Events pass through a bounded in-memory queue before reaching `telemetry_outbox`. While the user keeps telemetry enabled, delivery can resume after a restart. Retries preserve the original ISO 8601 UTC `timestamp` and stable `$insert_id`.
 
-The outbox retains at most 1,000 rows and seven days, deleting the oldest rows first; that housekeeping runs on the delivery tick rather than on every insert, so recording an event costs one `INSERT`.
+Delivery uses a 15-second HTTP timeout and bounded exponential retry for network errors, HTTP 429 and 5xx responses. Permanent 4xx payload errors are dropped.
 
-Telemetry failure never blocks or fails recording, transcription, paste, or startup.
+On each delivery tick the worker trims the outbox to at most 1,000 rows and seven days, oldest first. These limits are independent of the [history and log retention settings](privacy.md#retention-in-voice-actions-b8).
 
-Events associated with a usage session carry its random `usage_session_id`. The one-time opt-out report has no session ID.
+Events associated with a usage session carry its random `usage_session_id`.
 
 ## Event contract (schema version 3)
 
@@ -74,13 +76,13 @@ An app launch does not start a usage session because a tray process may stay ope
 
 ### Telemetry decisions
 
-The main window records `telemetry.notice_shown` once per visible notice, `telemetry.details_opened` for each opening of its explanation and `telemetry.notice_dismissed` when the close button is used. Dismissal leaves the decision open. These events use the ordinary delivery gate.
+The event names `telemetry.notice_shown`, `telemetry.details_opened` and `telemetry.notice_dismissed` use the same consent gate as other events. Viewing or dismissing a notice before opting in cannot send these events.
 
-After a successful settings write, `telemetry.kept_enabled` marks the first explicit acceptance and `telemetry.enabled` marks re-enabling. Switching off in the notice or Advanced settings triggers one final `telemetry.disabled` request. It uses the existing installation ID and bypasses the outbox without reopening the gate. It has a five-second timeout, no redirects and no retries. A repeated save of an already disabled setting, a manual file edit or startup with telemetry disabled sends nothing.
+After a successful settings write, the existing wire name `telemetry.kept_enabled` marks a transition from no saved boolean to `true`. The event `telemetry.enabled` marks a transition from `false` to `true`. Saving `false` or repeating a saved choice emits no decision event.
 
 Decision events carry `source` (`first_dictation` or `settings`), the rendered `ui_language`, `transcription_count_bucket` (`0`, `1`, `2-5`, `6-20`, `21+`) and `days_since_first_use_bucket` (`0`, `1-7`, `8-30`, `31+`, `unknown`). First use refers to the first successful dictation in local statistics. The report can be lost when storage is busy or delivery fails.
 
-Count reported opt-outs as a lower bound. Keep DAU, WAU and MAU based on unique installations with successful transcriptions. In a separate retention analysis, stop observing an installation at its reported opt-out until re-enabling. A missing decision cannot distinguish continued offline use from abandonment. Use event timestamps because the ordinary outbox may deliver older events later.
+B8 cannot measure how many users turn telemetry off. Silence can also mean offline use or inactivity. For DAU, WAU and MAU, count unique reporting installations with successful transcriptions and use event timestamps to account for delayed delivery.
 
 ### `transcription.completed`
 

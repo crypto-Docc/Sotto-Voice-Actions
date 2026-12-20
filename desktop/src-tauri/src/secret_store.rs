@@ -9,16 +9,16 @@
 //! - **Linux**   → Secret Service (libsecret / GNOME Keyring / KWallet)
 //!   via the `keyring` crate's D-Bus backend.
 //!
-//! - `service` = `"sotto"`
+//! - `service` = `"sotto-voice-actions"`
 //! - `username` = key slot ref (legacy slots used the provider id)
 //! - `password` = the raw API key
 //!
 //! Labels are not persisted by this module; save commands echo the label
 //! supplied by the caller, while metadata reads return an empty label.
 
-const SERVICE: &str = "sotto";
+const SERVICE: &str = "sotto-voice-actions";
 #[cfg(any(windows, test))]
-const LEGACY_SERVICE: &str = "speech-to-text";
+const LEGACY_SERVICE: &str = "sotto-voice-actions-legacy";
 
 /// Characters the long mask keeps from each end of the key, and the prefix the
 /// short mask keeps. Each is revealed only by a key at least twice its length.
@@ -451,14 +451,23 @@ mod tests {
         let services = [SERVICE, LEGACY_SERVICE];
         let owned = |target, user, comment| owned_credential(&services, target, user, comment);
         assert_eq!(
-            owned("openai.sotto", "openai", "keyring v3.6.3"),
+            owned("openai.sotto-voice-actions", "openai", "keyring v3.6.3"),
             Some((SERVICE, "openai".to_string()))
         );
         assert_eq!(
-            owned("profile-1.speech-to-text", "profile-1", "keyring v3.6.3"),
+            owned(
+                "profile-1.sotto-voice-actions-legacy",
+                "profile-1",
+                "keyring v3.6.3"
+            ),
             Some((LEGACY_SERVICE, "profile-1".to_string()))
         );
         // Another program's credential with a similar name.
+        assert_eq!(owned("openai.sotto", "openai", "keyring v3.6.3"), None);
+        assert_eq!(
+            owned("openai.speech-to-text", "openai", "keyring v3.6.3"),
+            None
+        );
         assert_eq!(owned("openai.sotto", "openai", "saved by a browser"), None);
         assert_eq!(owned("openai.sotto", "someone", "keyring v3.6.3"), None);
         assert_eq!(owned("openai.sotto-sync", "openai", "keyring v3.6.3"), None);

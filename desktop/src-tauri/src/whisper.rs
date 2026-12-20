@@ -58,6 +58,12 @@ pub(crate) fn log_model_timing(
 
 #[derive(Debug)]
 pub enum EngineCommand {
+    /// A private mono 16 kHz window. No dictation session or event stream.
+    WakeWord {
+        audio: Vec<f32>,
+        language: Option<String>,
+        reply: oneshot::Sender<Result<String, String>>,
+    },
     Transcribe {
         session_id: u64,
         audio: Arc<Vec<f32>>,
@@ -332,10 +338,22 @@ pub fn engine_thread_main(
             EngineCommand::UnloadIdle { .. }
                 | EngineCommand::CheckModelResidency
                 | EngineCommand::PrepareFragment { .. }
+                | EngineCommand::WakeWord { .. }
         ) {
             engine.last_activity = std::time::Instant::now();
         }
         match cmd {
+            EngineCommand::WakeWord {
+                audio,
+                language,
+                reply,
+            } => {
+                reply_wake_word(&audio, language.as_deref(), reply, |samples, lang| {
+                    engine.wake_word(samples, lang)
+                });
+                // Do not run model residency changes or publish events for a probe.
+                continue;
+            }
             EngineCommand::PrepareFragment { session_id, trim } => {
                 let fragments = engine.prepare_fragment(session_id, trim);
                 engine
@@ -508,7 +526,89 @@ pub(crate) fn silent_pcm(audio: &[f32]) -> bool {
     !audio.is_empty() && audio.iter().all(|sample| sample.abs() < 0.5 / 32768.0)
 }
 
+const WAKE_WORD_MAX_SAMPLES: usize = 4 * 16_000;
+
+fn reply_wake_word(
+    audio: &[f32],
+    language: Option<&str>,
+    reply: oneshot::Sender<Result<String, String>>,
+    decode: impl FnOnce(&[f32], Option<&str>) -> Result<String, String>,
+) {
+    if reply.is_closed() {
+        return;
+    }
+    let language = language
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto");
+    let result = if audio.len() > WAKE_WORD_MAX_SAMPLES || audio.iter().any(|s| !s.is_finite()) {
+        Err("WAKE_WORD_INVALID_AUDIO".into())
+    } else if language.is_some_and(|s| s.contains('\0')) {
+        Err("WAKE_WORD_INVALID_LANGUAGE".into())
+    } else if audio.len() < MIN_WHISPER_SAMPLES || silent_pcm(audio) {
+        Ok(String::new())
+    } else {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(audio, language)))
+            .unwrap_or_else(|_| Err("WAKE_WORD_DECODE_FAILED".into()))
+    };
+    let _ = reply.send(result);
+}
+
 impl Engine {
+    fn wake_word(&mut self, audio: &[f32], language: Option<&str>) -> Result<String, String> {
+        // A capture may have started between the caller's check and dequeue.
+        // Never reset a streaming recognizer underneath an active preview.
+        if self
+            .app
+            .try_state::<crate::state::AppState>()
+            .is_some_and(|s| s.dictation_id() != 0 || s.recorder.is_recording())
+        {
+            return Err("WAKE_WORD_BUSY".into());
+        }
+        let id = self.loaded_id().ok_or("WAKE_WORD_NO_MODEL")?;
+        if language.is_some_and(|lang| !crate::model::model_supports_language(&id, lang)) {
+            return Err("WAKE_WORD_UNSUPPORTED_LANGUAGE".into());
+        }
+        if let Some(recognizer) = self.sherpa.as_mut() {
+            return if crate::model::model_engine(&id).ok()
+                == Some(crate::model::ModelEngine::SherpaNemoCtc)
+            {
+                recognizer.transcribe_gigaam(audio, || false)
+            } else if recognizer.is_streaming() {
+                recognizer.transcribe(16_000, audio)
+            } else {
+                recognizer.transcribe_segmented(
+                    audio,
+                    crate::model::fragment_seconds(&id),
+                    language,
+                    None,
+                    || false,
+                )
+            };
+        }
+
+        // Share loaded weights only. Do not read or overwrite the dictation's
+        // decoder state, prompts, segment buffer or device fallback policy.
+        let ctx = self.whisper_ctx.as_ref().ok_or("WAKE_WORD_NO_MODEL")?;
+        let mut state = ctx.create_state().map_err(|e| e.to_string())?;
+        let params = decode_params(
+            whisper_rs::SamplingStrategy::Greedy { best_of: 1 },
+            language,
+            ctx.is_multilingual(),
+            decode_threads(),
+            None,
+        );
+        state.full(params, audio).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        for index in 0..state.full_n_segments().map_err(|e| e.to_string())? {
+            // Never match an activation against a partial result after an error.
+            let segment = state
+                .full_get_segment_text(index)
+                .map_err(|e| e.to_string())?;
+            push_segment(&mut text, &segment);
+        }
+        Ok(text)
+    }
+
     fn loaded_id(&self) -> Option<String> {
         crate::mutex_recover::lock(&self.current_model)
             .as_ref()
@@ -1340,6 +1440,67 @@ pub fn resolve_model_path(model_name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_word_accepts_four_seconds_and_replies_only_to_the_caller() {
+        let (reply, mut rx) = oneshot::channel();
+        let cmd = EngineCommand::WakeWord {
+            audio: vec![0.2; 64_000],
+            language: Some(" ru ".into()),
+            reply,
+        };
+        let EngineCommand::WakeWord {
+            audio,
+            language,
+            reply,
+        } = cmd
+        else {
+            unreachable!()
+        };
+        reply_wake_word(&audio, language.as_deref(), reply, |samples, lang| {
+            assert_eq!(samples.len(), 64_000);
+            assert_eq!(lang, Some("ru"));
+            Ok("локальная проверка".into())
+        });
+        assert_eq!(rx.try_recv().unwrap().unwrap(), "локальная проверка");
+    }
+
+    #[test]
+    fn wake_word_rejects_unsafe_windows_before_native_decode() {
+        for (samples, language) in [
+            (vec![0.1; 64_001], None),
+            (vec![f32::NAN; 1_600], None),
+            (vec![f32::INFINITY; 1_600], None),
+            (vec![0.1; 1_600], Some("ru\0en")),
+        ] {
+            let (tx, mut rx) = oneshot::channel();
+            reply_wake_word(&samples, language, tx, |_, _| Ok("unexpected".into()));
+            assert!(rx.try_recv().unwrap().is_err());
+        }
+        for samples in [vec![], vec![0.1; 200], vec![0.0; 16_000]] {
+            let (tx, mut rx) = oneshot::channel();
+            reply_wake_word(&samples, None, tx, |_, _| Ok("unexpected".into()));
+            assert_eq!(rx.try_recv().unwrap().unwrap(), "");
+        }
+    }
+
+    #[test]
+    fn wake_word_skips_abandoned_requests_and_preserves_local_errors() {
+        let (tx, rx) = oneshot::channel();
+        drop(rx);
+        let mut called = false;
+        reply_wake_word(&[0.1; 400], None, tx, |_, _| {
+            called = true;
+            Ok(String::new())
+        });
+        assert!(!called);
+        let (tx, mut rx) = oneshot::channel();
+        reply_wake_word(&[0.1; 400], Some("auto"), tx, |_, lang| {
+            assert!(lang.is_none());
+            Err("local failure".into())
+        });
+        assert_eq!(rx.try_recv().unwrap().unwrap_err(), "local failure");
+    }
 
     #[test]
     fn silence_ends_at_half_a_pcm16_step_in_either_direction() {

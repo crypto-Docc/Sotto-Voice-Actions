@@ -6,13 +6,14 @@
 //! work run on the telemetry worker and never on audio, hotkey, whisper, or
 //! paste critical paths.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -50,12 +51,7 @@ fn clamp_session_timeout(minutes: u64) -> u64 {
     )
 }
 
-/// Product policy: enabled by default until the user explicitly opts out.
-///
-/// A missing config file loads as `Ok({})`, so first-run telemetry still starts
-/// enabled through [`enabled_from_value`]. `None` means the configuration could
-/// not be read or parsed at all, and an opt-out stored in it is unknowable:
-/// fail closed rather than deliver events for a user who disabled telemetry.
+/// Only an explicit boolean opt-in allows capture or delivery.
 pub fn enabled_from_config(config: Option<&Config>) -> bool {
     config
         .map(|cfg| enabled_from_value(cfg.as_value()))
@@ -63,10 +59,7 @@ pub fn enabled_from_config(config: Option<&Config>) -> bool {
 }
 
 pub fn enabled_from_value(value: &Value) -> bool {
-    value
-        .get(TELEMETRY_ENABLED_KEY)
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
+    value.get(TELEMETRY_ENABLED_KEY).and_then(Value::as_bool) == Some(true)
 }
 
 /// Return the configured session timeout, clamped to the supported range.
@@ -699,20 +692,40 @@ struct UsageState {
     current: Option<UsageAccumulator>,
 }
 
+/// Revoking consent invalidates both queued events and batches already read
+/// from SQLite, even when the user immediately opts in again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Consent {
+    enabled: bool,
+    epoch: u64,
+}
+
+impl Consent {
+    fn current(self, gate: &watch::Receiver<Self>) -> bool {
+        self.enabled && self == *gate.borrow()
+    }
+}
+
 /// Cloneable handle used by Tauri commands and all pipeline entry points.
 #[derive(Clone)]
 pub struct Telemetry {
-    enabled: Arc<AtomicBool>,
+    consent: watch::Sender<Consent>,
+    db: Arc<Mutex<Connection>>,
     timeout_seconds: Arc<AtomicU64>,
     installation_id: Arc<String>,
     usage: Arc<Mutex<UsageState>>,
-    tx: tokio::sync::mpsc::Sender<QueuedEvent>,
+    tx: tokio::sync::mpsc::Sender<(Consent, QueuedEvent)>,
 }
 
 impl Telemetry {
     pub fn new(db: Arc<Mutex<Connection>>, config: Option<&Config>) -> Self {
+        let enabled = enabled_from_config(config);
         let installation_id = {
             let conn = crate::mutex_recover::lock(&db);
+            // An unreadable configuration is not a decision to erase data.
+            if config.is_some() && !enabled {
+                clear_outbox(&conn);
+            }
             match ensure_installation_id(&conn) {
                 Ok(value) => value,
                 Err(error) => {
@@ -724,8 +737,10 @@ impl Telemetry {
             }
         };
         let (tx, rx) = tokio::sync::mpsc::channel(CHANNEL_CAPACITY);
+        let (consent, gate) = watch::channel(Consent { enabled, epoch: 0 });
         let telemetry = Self {
-            enabled: Arc::new(AtomicBool::new(enabled_from_config(config))),
+            consent,
+            db: Arc::clone(&db),
             timeout_seconds: Arc::new(AtomicU64::new(
                 session_timeout_minutes_from_config(config) * 60,
             )),
@@ -744,7 +759,7 @@ impl Telemetry {
                 .unwrap_or_else(|_| crate::http_client::client());
             let worker = Worker {
                 db,
-                enabled: Arc::clone(&telemetry.enabled),
+                consent: gate,
                 installation_id: Arc::clone(&telemetry.installation_id),
                 client,
             };
@@ -759,16 +774,26 @@ impl Telemetry {
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Acquire)
+        self.consent.borrow().enabled
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Release);
+        // The config writer serializes changes on a blocking thread. Close
+        // delivery before waiting for any in-progress SQLite operation.
+        let previous = *self.consent.borrow();
         if !enabled {
-            // A session that was active before opt-out must never be resumed
-            // or reported after opt-in.  This deliberately drops only the
-            // in-memory accumulator; durable outbox rows remain untouched.
+            self.consent.send_replace(Consent {
+                enabled: false,
+                epoch: previous.epoch.wrapping_add(1),
+            });
             crate::mutex_recover::lock(&self.usage).current = None;
+            clear_outbox(&crate::mutex_recover::lock(&self.db));
+        } else if !previous.enabled && clear_outbox(&crate::mutex_recover::lock(&self.db)) {
+            // Do not replay anything left behind by a failed purge.
+            self.consent.send_replace(Consent {
+                enabled: true,
+                ..previous
+            });
         }
     }
 
@@ -797,6 +822,9 @@ impl Telemetry {
         let timeout = self.session_timeout();
         let finished = {
             let mut usage = crate::mutex_recover::lock(&self.usage);
+            if !self.is_enabled() {
+                return;
+            }
             let finished = take_expired(&mut usage, now, timeout);
             let current = usage
                 .current
@@ -1046,6 +1074,9 @@ impl Telemetry {
         }
         let now = Instant::now();
         let mut usage = crate::mutex_recover::lock(&self.usage);
+        if !self.is_enabled() {
+            return;
+        }
         // Terminal failures can happen before the normal start hook (for
         // example a missing model or recorder permission). They still count
         // as a real product action. Do not call `begin_usage_session` here:
@@ -1081,7 +1112,8 @@ impl Telemetry {
     }
 
     fn enqueue_for(&self, event: TelemetryEvent, usage_session_id: Option<String>) {
-        if !self.accepting() {
+        let consent = *self.consent.borrow();
+        if !consent.enabled || !self.is_configured() {
             return;
         }
         let mut properties = match event.properties() {
@@ -1109,7 +1141,7 @@ impl Telemetry {
             created_at: now_seconds(),
         };
         // A telemetry outage must never add backpressure to dictation.
-        let _ = self.tx.try_send(queued);
+        let _ = self.tx.try_send((consent, queued));
     }
 }
 
@@ -1712,19 +1744,21 @@ fn ensure_installation_id(conn: &Connection) -> Result<String, rusqlite::Error> 
 
 struct Worker {
     db: Arc<Mutex<Connection>>,
-    enabled: Arc<AtomicBool>,
+    consent: watch::Receiver<Consent>,
     installation_id: Arc<String>,
     client: reqwest::Client,
 }
 
 impl Worker {
-    async fn run(self, mut rx: tokio::sync::mpsc::Receiver<QueuedEvent>) {
+    async fn run(self, mut rx: tokio::sync::mpsc::Receiver<(Consent, QueuedEvent)>) {
         let mut ticker = tokio::time::interval(FLUSH_INTERVAL);
         loop {
             tokio::select! {
                 event = rx.recv() => {
                     match event {
-                        Some(event) if self.enabled.load(Ordering::Acquire) => self.persist(event).await,
+                        Some((gate, event)) if gate.current(&self.consent) => {
+                            self.persist(gate, event).await;
+                        }
                         Some(_) => {},
                         None => break,
                     }
@@ -1735,17 +1769,22 @@ impl Worker {
         self.flush().await;
     }
 
-    async fn persist(&self, event: QueuedEvent) {
+    async fn persist(&self, gate: Consent, event: QueuedEvent) {
         let db = Arc::clone(&self.db);
+        let consent = self.consent.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let conn = crate::mutex_recover::lock(&db);
-            insert_outbox(&conn, &event)
+            // Check inside the same lock as the purge.
+            if gate.current(&consent) {
+                let _ = insert_outbox(&conn, &event);
+            }
         })
         .await;
     }
 
     async fn flush(&self) {
-        if !self.enabled.load(Ordering::Acquire) {
+        let mut consent = self.consent.clone();
+        if !consent.borrow_and_update().enabled {
             return;
         }
         let db = Arc::clone(&self.db);
@@ -1760,10 +1799,12 @@ impl Worker {
             _ => return,
         };
         for row in rows {
-            if !self.enabled.load(Ordering::Acquire) {
-                return;
-            }
-            match send_capture(&row, &self.installation_id, &self.client).await {
+            let delivery = tokio::select! {
+                biased;
+                _ = consent.changed() => return,
+                result = send_capture(&row, &self.installation_id, &self.client) => result,
+            };
+            match delivery {
                 Delivery::Success => self.delete(&row.event_id).await,
                 Delivery::Drop(category) => {
                     log::debug!("telemetry event dropped ({category})");
@@ -1805,6 +1846,14 @@ impl Worker {
         })
         .await;
     }
+}
+
+fn clear_outbox(conn: &Connection) -> bool {
+    if let Err(error) = conn.execute("DELETE FROM telemetry_outbox", []) {
+        log::warn!("telemetry outbox purge failed: {error}");
+        return false;
+    }
+    true
 }
 
 fn insert_outbox(conn: &Connection, event: &QueuedEvent) -> Result<(), rusqlite::Error> {
@@ -2027,9 +2076,14 @@ mod tests {
     }
 
     #[test]
-    fn config_defaults_to_enabled_and_thirty_minutes() {
+    fn config_requires_explicit_opt_in_and_defaults_to_thirty_minutes() {
         let config = json!({});
-        assert!(enabled_from_value(&config));
+        assert!(!enabled_from_value(&config));
+        for invalid in [json!("true"), json!(1), Value::Null] {
+            assert!(!enabled_from_value(
+                &json!({ TELEMETRY_ENABLED_KEY: invalid })
+            ));
+        }
         assert_eq!(
             session_timeout_minutes_from_value(&config),
             DEFAULT_SESSION_TIMEOUT_MINUTES
@@ -2040,15 +2094,14 @@ mod tests {
         ));
     }
 
-    /// An unreadable config cannot prove the user left telemetry on: the
-    /// stored opt-out may simply not have parsed. A missing file is different
-    /// and still loads as an empty, opt-out-defaulted config.
     #[test]
     fn unavailable_config_keeps_telemetry_disabled() {
         assert!(!enabled_from_config(None));
         let mut cfg = Config::from_json(json!({ SESSION_TIMEOUT_KEY: 45 }));
-        assert!(enabled_from_config(Some(&cfg)));
+        assert!(!enabled_from_config(Some(&cfg)));
         assert_eq!(session_timeout_minutes_from_config(Some(&cfg)), 45);
+        cfg.set(TELEMETRY_ENABLED_KEY, json!(true)).unwrap();
+        assert!(enabled_from_config(Some(&cfg)));
         cfg.set(TELEMETRY_ENABLED_KEY, json!(false)).unwrap();
         assert!(!enabled_from_config(Some(&cfg)));
     }
@@ -2903,17 +2956,12 @@ mod tests {
         assert_eq!(survives, 0);
     }
 
-    #[test]
-    fn disabling_drops_active_session_but_preserves_outbox() {
+    fn pending_db() -> Arc<Mutex<Connection>> {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("migrations/v5.sql"))
             .unwrap();
-        let db = Arc::new(Mutex::new(conn));
-        let telemetry = Telemetry::new(db.clone(), None);
-        crate::mutex_recover::lock(&telemetry.usage).current =
-            Some(UsageAccumulator::started(Instant::now()));
         insert_outbox(
-            &crate::mutex_recover::lock(&db),
+            &conn,
             &QueuedEvent {
                 event_id: "pending".to_string(),
                 event_name: "app.started",
@@ -2922,12 +2970,62 @@ mod tests {
             },
         )
         .unwrap();
+        Arc::new(Mutex::new(conn))
+    }
 
+    #[test]
+    fn startup_with_unknown_consent_never_delivers_or_guesses_a_purge() {
+        let db = pending_db();
+        let telemetry = Telemetry::new(db.clone(), None);
+        assert!(!telemetry.is_enabled());
+        assert_eq!(outbox_len(&crate::mutex_recover::lock(&db)), 1);
+        for value in [json!({}), json!({TELEMETRY_ENABLED_KEY: false})] {
+            let db = pending_db();
+            let telemetry = Telemetry::new(db.clone(), Some(&Config::from_json(value)));
+            assert!(!telemetry.is_enabled());
+            assert_eq!(outbox_len(&crate::mutex_recover::lock(&db)), 0);
+        }
+    }
+
+    #[test]
+    fn disabling_drops_active_session_and_durable_queue() {
+        let db = pending_db();
+        let telemetry = Telemetry::new(db.clone(), None);
+        crate::mutex_recover::lock(&telemetry.usage).current =
+            Some(UsageAccumulator::started(Instant::now()));
         telemetry.set_enabled(false);
 
         assert!(crate::mutex_recover::lock(&telemetry.usage)
             .current
             .is_none());
+        assert_eq!(outbox_len(&crate::mutex_recover::lock(&db)), 0);
+    }
+
+    #[test]
+    fn reenable_invalidates_queued_events_and_cancels_a_previous_batch() {
+        let telemetry = Telemetry::new(pending_db(), None);
+        telemetry.set_enabled(true);
+        let batch = telemetry.consent.subscribe();
+        let queued = *batch.borrow();
+        assert!(queued.current(&batch));
+        telemetry.set_enabled(false);
+        assert!(!queued.current(&batch));
+        telemetry.set_enabled(true);
+        assert!(telemetry.is_enabled());
+        assert!(batch.has_changed().unwrap());
+        assert!(!queued.current(&batch));
+    }
+
+    #[test]
+    fn failed_purge_does_not_reopen_delivery() {
+        let db = pending_db();
+        crate::mutex_recover::lock(&db)
+            .execute_batch("PRAGMA query_only=ON")
+            .unwrap();
+        let telemetry = Telemetry::new(db.clone(), None);
+        telemetry.set_enabled(false);
+        telemetry.set_enabled(true);
+        assert!(!telemetry.is_enabled());
         assert_eq!(outbox_len(&crate::mutex_recover::lock(&db)), 1);
     }
 

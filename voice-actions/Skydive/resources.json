@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "resources": {
+    "fl-studio": {
+      "name": "FL Studio",
+      "folder": "FL Studio",
+      "takes": "Takes",
+      "guide": "FL-Studio.md"
+    }
+  }
+}

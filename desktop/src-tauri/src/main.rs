@@ -1,21 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(windows)]
-#[path = "windows/cli_path.rs"]
-mod cli_path;
-
 fn main() {
-    // Installer operations must complete without initializing the desktop runtime.
+    // This portable build must never run the upstream installer's operations.
     #[cfg(windows)]
-    match std::env::args_os()
-        .nth(1)
-        .as_deref()
-        .and_then(std::ffi::OsStr::to_str)
     {
-        Some("--purge-user-data") => std::process::exit(sotto_lib::purge_user_data()),
-        Some("--register-cli-path") => std::process::exit(cli_path::update(true)),
-        Some("--unregister-cli-path") => std::process::exit(cli_path::update(false)),
-        _ => {}
+        let portable = std::env::current_exe()
+            .ok()
+            .is_some_and(|path| path.with_file_name("portable.flag").is_file());
+        let arg = std::env::args_os().nth(1);
+        match arg.as_deref().and_then(std::ffi::OsStr::to_str) {
+            Some("--purge-user-data" | "--register-cli-path" | "--unregister-cli-path") => {
+                std::process::exit(2);
+            }
+            _ if !portable => std::process::exit(3),
+            Some("--check-portable") => return,
+            _ => {}
+        }
     }
     sotto_lib::run();
 }

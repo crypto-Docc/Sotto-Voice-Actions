@@ -1,9 +1,8 @@
 //! Consent metadata travels alongside a single settings write, never in config.
-use super::{add_common_properties, random_id, send_capture, OutboxRow, Telemetry, TelemetryEvent};
+use super::{Telemetry, TelemetryEvent};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +44,6 @@ pub(super) struct DecisionPayload {
 enum Action {
     Keep,
     Enable,
-    ReportOnce,
 }
 
 impl TelemetryDecision {
@@ -53,7 +51,6 @@ impl TelemetryDecision {
         match (previous, enabled) {
             (None, true) => Some(Action::Keep),
             (Some(false), true) => Some(Action::Enable),
-            (None | Some(true), false) => Some(Action::ReportOnce),
             _ => None,
         }
     }
@@ -107,65 +104,15 @@ impl Telemetry {
         if !self.is_configured() || self.is_enabled() != enabled {
             return;
         }
-        match action {
-            Action::Keep | Action::Enable => {
-                let Ok(conn) = db.try_lock() else { return };
-                let Ok(payload) = decision.payload(&conn) else {
-                    return;
-                };
-                self.enqueue(if action == Action::Keep {
-                    TelemetryEvent::KeptEnabled(payload)
-                } else {
-                    TelemetryEvent::Enabled(payload)
-                });
-            }
-            Action::ReportOnce => {
-                let db = Arc::clone(db);
-                let at = super::now_seconds();
-                let installation_id = self.installation_id.clone();
-                // The final report never enters the outbox or reopens delivery.
-                tauri::async_runtime::spawn(async move {
-                    let Ok(Ok(row)) = tokio::task::spawn_blocking(move || {
-                        let conn = crate::mutex_recover::lock(&db);
-                        opt_out_report(&conn, decision.payload(&conn)?, at)
-                    })
-                    .await
-                    else {
-                        return;
-                    };
-                    let Ok(client) = crate::http_client::builder()
-                        .timeout(Duration::from_secs(5))
-                        .redirect(reqwest::redirect::Policy::none())
-                        .retry(reqwest::retry::never())
-                        .build()
-                    else {
-                        return;
-                    };
-                    let _ = send_capture(&row, &installation_id, &client).await;
-                });
-            }
-        }
+        let Ok(conn) = db.try_lock() else { return };
+        let Ok(payload) = decision.payload(&conn) else {
+            return;
+        };
+        self.enqueue(match action {
+            Action::Keep => TelemetryEvent::KeptEnabled(payload),
+            Action::Enable => TelemetryEvent::Enabled(payload),
+        });
     }
-}
-
-fn opt_out_report(
-    conn: &Connection,
-    payload: DecisionPayload,
-    at: f64,
-) -> rusqlite::Result<OutboxRow> {
-    let mut properties = serde_json::json!(payload);
-    add_common_properties(properties.as_object_mut().expect("decision is a struct"));
-    Ok(OutboxRow {
-        event_id: random_id(),
-        event_name: "telemetry.disabled".into(),
-        payload_json: properties.to_string(),
-        attempts: 0,
-        timestamp: conn.query_row(
-            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?1,'unixepoch')",
-            [at],
-            |row| row.get(0),
-        )?,
-    })
 }
 
 #[cfg(test)]
@@ -188,13 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_opt_out_can_send_once() {
+    fn only_explicit_opt_in_can_report_a_decision() {
         let decision: TelemetryDecision =
             serde_json::from_str(r#"{"source":"settings","ui_language":"en"}"#).unwrap();
         assert_eq!(decision.action(None, true), Some(Action::Keep));
         assert_eq!(decision.action(Some(false), true), Some(Action::Enable));
-        assert_eq!(decision.action(None, false), Some(Action::ReportOnce));
-        assert_eq!(decision.action(Some(true), false), Some(Action::ReportOnce));
+        assert_eq!(decision.action(None, false), None);
+        assert_eq!(decision.action(Some(true), false), None);
         assert_eq!(decision.action(Some(false), false), None);
         assert_eq!(decision.action(Some(true), true), None);
         assert!(serde_json::from_str::<TelemetryDecision>(
@@ -204,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn report_uses_only_buckets_and_never_needs_an_outbox() {
+    fn opt_in_payload_uses_only_buckets() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE stats_totals(key TEXT, value REAL);
@@ -216,15 +163,10 @@ mod tests {
             source: Source::FirstDictation,
             ui_language: Interface("ru"),
         };
-        let row = opt_out_report(&conn, decision.payload(&conn).unwrap(), 1.5).unwrap();
-        assert_eq!(row.timestamp, "1970-01-01T00:00:01.500Z");
-        let body = super::super::capture_request(&row, "synthetic", "test").unwrap();
-        assert_eq!(body.event, "telemetry.disabled");
-        assert_eq!(body.properties["source"], "first_dictation");
-        assert_eq!(body.properties["transcription_count_bucket"], "6-20");
-        assert_eq!(body.properties["days_since_first_use_bucket"], "8-30");
-        assert_eq!(body.properties["distinct_id"], "synthetic");
-        assert_eq!(body.properties["$geoip_disable"], true);
-        assert!(!body.properties.contains_key("usage_session_id"));
+        let payload = serde_json::to_value(decision.payload(&conn).unwrap()).unwrap();
+        assert_eq!(payload["source"], "first_dictation");
+        assert_eq!(payload["transcription_count_bucket"], "6-20");
+        assert_eq!(payload["days_since_first_use_bucket"], "8-30");
+        assert_eq!(payload.as_object().unwrap().len(), 4);
     }
 }

@@ -299,6 +299,11 @@ impl AppState {
         self.session_counter.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    #[cfg(windows)]
+    pub(crate) fn session_generation(&self) -> u64 {
+        self.session_counter.load(Ordering::Acquire)
+    }
+
     /// Reserve capture and delivery together, before queueing any native work.
     /// File jobs use the same flag, so neither entry point can overtake the other.
     pub fn try_begin_dictation(&self) -> Option<u64> {

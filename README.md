@@ -1,3 +1,15 @@
+# Sotto Voice Actions · B8
+
+Unofficial Windows x64 portable fork of [Sotto v0.5.1](https://github.com/stofll/Sotto/releases/tag/v0.5.1) by Stofl. Includes opt-in local wake words for OpenAI Skydive and a WAV recorder. Skydive may share audio and screen content and consume your plan or credits. Other people's voices can trigger it.
+
+[B8 release files](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases) · [Third-party notices](voice-actions/THIRD-PARTY-NOTICES.txt)
+
+**[Установка, обновление и сборка B8](voice-actions/README.md)** · [MIT](LICENSE)
+
+Only use a verified Voice Actions ZIP from this fork for B8. The badges, downloads, platform support and issue links below refer to the original project. Report fork-specific issues to the fork maintainer.
+
+---
+
 <div align="center">
 
 <img src="desktop/src-tauri/icons/128x128@2x.png" width="78" alt="Sotto" />

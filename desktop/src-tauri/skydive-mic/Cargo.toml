@@ -1,0 +1,19 @@
+[package]
+name = "sotto-skydive-mic"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "SottoSkydiveMic"
+path = "../src/mic_helper.rs"
+
+[target.'cfg(windows)'.dependencies]
+# Reuse the existing Windows bindings pinned in the desktop workspace's Cargo.lock.
+windows-sys = { version = "0.52", features = [
+  "Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
+] }
+windows = { version = "0.61", features = [
+  "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+] }

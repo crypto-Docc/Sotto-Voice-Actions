@@ -11,9 +11,9 @@ use std::path::PathBuf;
 
 /// Must equal `identifier` in `tauri.conf.json`, which names the directories
 /// Tauri itself resolves; a test keeps the two in step.
-pub const IDENTIFIER: &str = "com.sotto.app";
+pub const IDENTIFIER: &str = "local.sotto.voiceactions";
 #[cfg(windows)]
-const LEGACY_DIR_NAME: &str = ".speech_to_text";
+const LEGACY_DIR_NAME: &str = ".sotto_voiceactions";
 const DATA_DIR_ENV: &str = "SOTTO_DATA_DIR";
 
 /// Directory overrides renamed after 0.1.3, as (current, pre-rename) names.
@@ -28,7 +28,13 @@ const RENAMED_ENV: [(&str, &str); 3] = [
 /// The value of a `SOTTO_*_DIR` override, or of its pre-rename name when the
 /// current one is not set.
 pub fn env_override(name: &str) -> Option<String> {
-    override_from(name, |key| std::env::var(key).ok())
+    override_from(name, |key| {
+        if cfg!(test) {
+            std::env::var(key).ok()
+        } else {
+            std::env::var(format!("VOICE_ACTIONS_{key}")).ok()
+        }
+    })
 }
 
 fn override_from(name: &str, get: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -178,8 +184,8 @@ mod tests {
         assert_eq!(
             targets,
             [
-                root.join("AppData/Local/com.sotto.app"),
-                root.join("AppData/Roaming/com.sotto.app"),
+                root.join("AppData/Local/local.sotto.voiceactions"),
+                root.join("AppData/Roaming/local.sotto.voiceactions"),
                 root.join(".speech_to_text"),
             ]
         );
