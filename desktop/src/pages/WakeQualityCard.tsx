@@ -3,6 +3,7 @@ import type { WakeQuality, WakeState } from "../bridge/wake";
 import { cancelProbe, wakeProbe, wakeVariants } from "../bridge/wakeQuality";
 import { Card, CardHead, Segmented, Switch } from "../components/Shell";
 import { t } from "../i18n";
+import { commandName } from "./wakeCommands";
 
 const defaults: WakeQuality = { mode: "balanced", corrections: true, vad: true, denoise: true, sensitivity: 0, disabled: [] };
 
@@ -29,7 +30,8 @@ export function WakeQualityCard({ state, disabled, update, probing, setProbing }
   ] as const;
   const useForms = q.corrections;
   useEffect(() => { setLevel(q.sensitivity); }, [q.sensitivity]);
-  useEffect(() => { setResult(""); }, [key, q.mode, state?.enabled]);
+  const settings = JSON.stringify([state?.quality, state?.music, state?.enabled]);
+  useEffect(() => { setResult(""); }, [key, settings]);
   useEffect(() => {
     if (!open || !useForms || key === "[]") return;
     let live = true;
@@ -67,9 +69,15 @@ export function WakeQualityCard({ state, disabled, update, probing, setProbing }
     setResult("");
     try {
       const name = await wakeProbe(token);
-      if (token === probe.current) setResult(name
-        ? t("Распознано обращение «{p0}». Skydive не запускался.", { p0: name })
-        : t("Совпадений нет. Попробуйте явное обращение и сделайте паузу."));
+      if (token !== probe.current) return;
+      if (name?.startsWith("music:")) {
+        const command = commandName(name.slice(6));
+        setResult(command ? t("Распознано «{p0}». Команда не выполнялась.", { p0: command })
+          : t("Неизвестная команда. Действий не было."));
+      } else {
+        setResult(name ? t("Распознано обращение «{p0}». Skydive не запускался.", { p0: name })
+          : t("Совпадений нет. Скажите одну команду и сделайте паузу."));
+      }
     } catch (e) {
       if (token !== probe.current) return;
       const code = e instanceof Error ? e.message : String(e);
@@ -129,9 +137,9 @@ export function WakeQualityCard({ state, disabled, update, probing, setProbing }
       </div>}
       <div className="wake-row wake-test">
         <div className="wake-status wake-note" role="status">
-          {probing ? t("Скажите обращение и сделайте паузу. Микрофон работает до 7 секунд.") :
+          {probing ? t("Скажите команду и сделайте паузу. Микрофон работает до 7 секунд.") :
             state?.enabled ? t("Для безопасной проверки сначала выключите постоянное прослушивание.") :
-            result || t("Одна фраза с микрофона. Без запуска Skydive и сохранения речи.")}
+            result || t("Одна фраза с микрофона. Без выполнения команд и сохранения речи.")}
         </div>
         <button className="btn btn--primary" type="button" disabled={!probing && (disabled || state?.enabled)}
           onClick={() => void test()}>{probing ? t("Остановить проверку") : t("Проверить распознавание")}</button>

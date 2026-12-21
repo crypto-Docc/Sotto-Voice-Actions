@@ -75,9 +75,9 @@ describe("portable Windows voice activation introduction", () => {
     const { save, click } = openIntroduction(portableWindows);
     checkStage("Ваше сочетание", 3);
     await click("Дальше");
-    checkStage("Голосовая активация", 4);
+    checkStage("Голосовые команды", 4);
     expect(screen.getByTestId("wake-intro")).toBeTruthy();
-    expect(screen.getByText("Открывайте Skydive по ключевому слову, даже когда Sotto свёрнута в трей.")).toBeTruthy();
+    expect(screen.getByText("Вызывайте Skydive, управляйте Яндекс Музыкой и звуком компьютера, даже когда Sotto в трее.")).toBeTruthy();
     await click("Назад");
     checkStage("Ваше сочетание", 3);
     expect(save).not.toHaveBeenCalled();
@@ -85,7 +85,7 @@ describe("portable Windows voice activation introduction", () => {
     await click("Далее");
     checkStage("Словари и запуск", 5);
     await click("Назад");
-    checkStage("Голосовая активация", 4);
+    checkStage("Голосовые команды", 4);
     await click("Назад");
     checkStage("Ваше сочетание", 3);
     expect(save.mock.calls.map(([patch]) => patch)).toEqual([{ onboarding_step: 3 }, { onboarding_step: 2 }]);
@@ -98,7 +98,7 @@ describe("portable Windows voice activation introduction", () => {
     const { click, navigate, save } = openIntroduction(portableWindows, 1, true);
     await click("Пропустить шаг");
     await click("Дальше");
-    checkStage("Голосовая активация", 4);
+    checkStage("Голосовые команды", 4);
     await click("Пропустить введение");
     expect(save.mock.calls.map(([patch]) => patch)).toEqual([
       { onboarding_step: 2 }, { onboarding_completed: true, onboarding_replay: false },
@@ -112,7 +112,7 @@ describe("portable Windows voice activation introduction", () => {
     const { click, save } = openIntroduction(portableWindows, 3);
     checkStage("Словари и запуск", 5);
     await click("Назад");
-    checkStage("Голосовая активация", 4);
+    checkStage("Голосовые команды", 4);
     await click("Далее");
     checkStage("Словари и запуск", 5);
     expect(save).not.toHaveBeenCalled();

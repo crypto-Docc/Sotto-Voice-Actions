@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { configureWake, onWake, wakeStatus, reconnectWake, type WakeState } from "../bridge/wake";
+import { configureWake, musicExamples, onWake, wakePreview, wakeStatus, reconnectWake, type WakeState } from "../bridge/wake";
 import { wakeVariants, wakeProbe, cancelProbe } from "../bridge/wakeQuality";
 vi.mock("../bridge/wakeQuality", () => ({
   wakeVariants: vi.fn(), wakeProbe: vi.fn(), cancelProbe: vi.fn(),
@@ -11,6 +11,7 @@ import { setLocale } from "../i18n";
 import { WakeIntroduction, WakePage } from "./WakePage";
 
 vi.mock("../bridge/wake", () => ({
+  musicExamples: vi.fn(async () => ({})), wakePreview: vi.fn(),
   wakeStatus: vi.fn(), configureWake: vi.fn(), reconnectWake: vi.fn(), onWake: vi.fn(),
 }));
 vi.mock("../bridge/wakeJournal", () => ({
@@ -38,6 +39,7 @@ beforeEach(async () => {
     return unsubscribe;
   });
   vi.mocked(wakeStatus).mockResolvedValue(initial);
+  vi.mocked(musicExamples).mockResolvedValue({ next: ["следующий трек", "переключи трек"], pc_mute: ["выключи звук на компьютере"] });
 });
 
 afterEach(cleanup);
@@ -94,7 +96,7 @@ it("keeps a connected helper across listening toggles without reconnecting", asy
   await user.click(toggle);
   expect(screen.getByText(/Повторное разрешение не нужно/)).toBeTruthy();
   await user.click(toggle);
-  expect(screen.getByText("Ожидание ключевого слова")).toBeTruthy();
+  expect(screen.getByText("Ожидание голосовой команды")).toBeTruthy();
   expect(vi.mocked(configureWake).mock.calls).toEqual([[false, initial.words], [true, initial.words]]);
   expect(reconnectWake).not.toHaveBeenCalled();
 });
@@ -108,9 +110,11 @@ it("allows only listening to be switched off while monitoring an active Skydive 
   await screen.findByText(/Skydive использует микрофон/);
   expect(screen.getByText(/голосовой командой в Skydive или вручную/)).toBeTruthy();
   expect(screen.getByText(/Выключение ожидания не выключает микрофон/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Проверить|Я проверил/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Проверить ещё раз|Я проверил)/ })).toBeNull();
   expect(screen.queryByText(/Команда распознана/)).toBeNull();
-  expect(screen.getByRole<HTMLInputElement>("textbox").disabled).toBe(true);
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Ещё одно ключевое слово" }).disabled).toBe(true);
+  expect(button("Проверить фразу").disabled).toBe(true);
+  expect(button("Музыка и звук").disabled).toBe(true);
   for (const name of ["Добавить", "Удалить «Jarvis»"]) {
     expect(button(name).disabled).toBe(true);
   }
@@ -146,10 +150,10 @@ it("checks a saved block on enable and waits for the backend to resume listening
   await user.click(button("Постоянное прослушивание"));
   expect(configureWake).toHaveBeenCalledWith(true, ["Джарвис", "Jarvis"]);
   expect(screen.getByText(/Новый вызов недоступен/).textContent).toContain("Повторяем проверку в фоне");
-  expect(screen.queryByRole("button", { name: /Проверить|Я проверил/ })).toBeNull();
-  expect(screen.queryByText("Ожидание ключевого слова")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Проверить ещё раз|Я проверил)/ })).toBeNull();
+  expect(screen.queryByText("Ожидание голосовой команды")).toBeNull();
   act(() => publish(connected));
-  expect(screen.getByText("Ожидание ключевого слова")).toBeTruthy();
+  expect(screen.getByText("Ожидание голосовой команды")).toBeTruthy();
   expect(screen.queryByText(/Повторяем проверку/)).toBeNull();
   expect(wakeStatus).toHaveBeenCalledOnce();
   expect(configureWake).toHaveBeenCalledOnce();
@@ -162,7 +166,7 @@ it("adds on Enter, removes only the chosen phrase and keeps the last one", async
     ({ ...initial, enabled, words, revision: ++revision }));
   render(<WakePage/>);
   await screen.findByText("Ожидание выключено");
-  const field = screen.getByRole("textbox");
+  const field = screen.getByRole("textbox", { name: "Ещё одно ключевое слово" });
   await user.type(field, "  Мой   агент-2{Enter}");
   expect(configureWake).toHaveBeenCalledWith(false, [...initial.words, "Мой агент-2"]);
   await user.click(button("Удалить «Джарвис»"));
@@ -175,7 +179,7 @@ it("rejects duplicates, malformed words and a seventeenth phrase before IPC", as
   const user = userEvent.setup();
   render(<WakePage/>);
   await screen.findByText("Ожидание выключено");
-  const field = screen.getByRole("textbox");
+  const field = screen.getByRole("textbox", { name: "Ещё одно ключевое слово" });
   for (const invalid of ["jarVIS", "Я12", "раз!", "-тест", "а".repeat(49)]) {
     await user.clear(field);
     await user.type(field, invalid);
@@ -194,8 +198,8 @@ it.each(["idle", "inactive"] as const)("shows the automatic pause for %s without
   vi.mocked(wakeStatus).mockResolvedValue(state);
   render(<WakePage/>);
   await screen.findByText(/Короткая пауза/);
-  expect(screen.queryByText("Ожидание ключевого слова")).toBeNull();
-  expect(screen.queryByRole("button", { name: /Проверить|Я проверил/ })).toBeNull();
+  expect(screen.queryByText("Ожидание голосовой команды")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Проверить ещё раз|Я проверил)/ })).toBeNull();
   act(() => publish({ ...state, audio: "unknown", revision: 2 }));
   expect(screen.queryByText(/Короткая пауза/)).toBeNull();
   expect(screen.getByText(/Повторяем проверку в фоне/)).toBeTruthy();
@@ -211,7 +215,7 @@ it("explains a background check and repeated phrase examples in English", async 
   render(<WakePage/>);
   await screen.findByText(/Further requests are blocked. Checking again in the background/);
   expect(screen.getByText(/In a quiet room/).textContent).toContain("“Hey, Jarvis” or “Jarvis, wake up”");
-  expect(screen.queryByRole("button", { name: /Check|Confirm/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Check again|Confirm)/ })).toBeNull();
 });
 
 it("keeps controls disabled during the pre-launch check", async () => {
@@ -317,6 +321,20 @@ it("probes a phrase without starting normal listening or connecting a helper", a
   expect(reconnectWake).not.toHaveBeenCalled();
 });
 
+it.each([["next", "Следующий трек"], ["level", "Установить громкость музыки"]])("probes %s without performing any action", async (id, label) => {
+  const user = userEvent.setup();
+  vi.mocked(wakeVariants).mockResolvedValue([[], []]);
+  vi.mocked(wakeProbe).mockResolvedValue("music:" + id);
+  render(<WakePage/>);
+  await screen.findByText("Ожидание выключено");
+  await user.click(button("Настроить"));
+  await user.click(button("Проверить распознавание"));
+  expect(await screen.findByText(`Распознано «${label}». Команда не выполнялась.`)).toBeTruthy();
+  expect(configureWake).not.toHaveBeenCalled();
+  expect(reconnectWake).not.toHaveBeenCalled();
+  expect(wakePreview).not.toHaveBeenCalled();
+});
+
 it("cancels an unfinished probe when leaving the page", async () => {
   const user = userEvent.setup();
   vi.mocked(wakeVariants).mockResolvedValue([[], []]);
@@ -329,4 +347,91 @@ it("cancels an unfinished probe when leaving the page", async () => {
   expect(button("Постоянное прослушивание").disabled).toBe(true);
   view.unmount();
   expect(cancelProbe).toHaveBeenCalledWith(vi.mocked(wakeProbe).mock.calls[0][0]);
+});
+
+it("can retry loading phrases without touching any voice settings", async () => {
+  const user = userEvent.setup();
+  vi.mocked(musicExamples).mockRejectedValueOnce("unavailable");
+  render(<WakePage/>);
+  expect(await screen.findByText("Не удалось загрузить примеры команд.")).toBeTruthy();
+  await user.click(button("Повторить"));
+  expect(await screen.findByText("Яндекс Музыка")).toBeTruthy();
+  expect(configureWake).not.toHaveBeenCalled();
+  expect(musicExamples).toHaveBeenCalledTimes(2);
+});
+
+it("preserves other music settings, supports B8 defaults and never starts listening while editing", async () => {
+  const user = userEvent.setup();
+  let revision = 0;
+  vi.mocked(configureWake).mockImplementation(async (enabled, words, quality, music) =>
+    ({ ...initial, enabled, words, quality, music, revision: ++revision }));
+  render(<WakePage/>);
+  await screen.findByText("Ожидание выключено");
+  expect(button("Музыка и звук").getAttribute("aria-pressed")).toBe("true");
+  await user.click(button("Шаг громкости 10%"));
+  await user.click(screen.getByRole("option", { name: "20%" }));
+  expect(configureWake).toHaveBeenCalledWith(false, initial.words, undefined,
+    { enabled: true, step: 20, fallback: true, disabled: [], aliases: {} });
+  await user.click(button("При максимуме прибавлять звук компьютера"));
+  expect(screen.getByText(/меняют только громкость музыки/)).toBeTruthy();
+  await user.click(screen.getByText("Звук компьютера"));
+  await user.click(button("Выключить звук компьютера"));
+  await user.click(button("Музыка и звук"));
+  expect(configureWake).toHaveBeenLastCalledWith(false, initial.words, undefined,
+    { enabled: false, step: 20, fallback: false, disabled: ["pc_mute"], aliases: {} });
+  await user.click(button("Музыка и звук"));
+  await user.click(button("Выключить звук компьютера"));
+  expect(configureWake).toHaveBeenLastCalledWith(false, initial.words, undefined,
+    { enabled: true, step: 20, fallback: false, disabled: [], aliases: {} });
+  expect(reconnectWake).not.toHaveBeenCalled();
+});
+
+it("rejects built-in aliases, preserves existing phrases on edits and retains a failed draft", async () => {
+  const user = userEvent.setup();
+  const settings = { enabled: true, step: 5, fallback: false, disabled: ["pause"], aliases: { play: ["играй"] } };
+  vi.mocked(wakeStatus).mockResolvedValue({ ...initial, music: settings });
+  let revision = 0;
+  vi.mocked(configureWake).mockImplementation(async (enabled, words, quality, music) =>
+    ({ ...initial, enabled, words, quality, music, revision: ++revision }));
+  render(<WakePage/>);
+  await user.click(await screen.findByText("Яндекс Музыка"));
+  await user.click(screen.getByText("Следующий трек"));
+  const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Своя фраза для команды «Следующий трек»" });
+  await user.type(input, "Переключи трек{Enter}");
+  expect(screen.getByText("Такая фраза уже есть в командах.")).toBeTruthy();
+  expect(configureWake).not.toHaveBeenCalled();
+  await user.clear(input);
+  vi.mocked(configureWake).mockRejectedValueOnce("invalid_music");
+  await user.type(input, "Листай   дальше{Enter}");
+  expect(input.value).toBe("Листай   дальше");
+  await user.keyboard("{Enter}");
+  expect(configureWake).toHaveBeenLastCalledWith(false, initial.words, undefined,
+    { ...settings, aliases: { play: ["играй"], next: ["Листай дальше"] } });
+  await user.click(button("Удалить «Листай дальше»"));
+  expect(configureWake).toHaveBeenLastCalledWith(false, initial.words, undefined, settings);
+});
+
+it("checks typed text against saved commands without using a microphone and clears stale results", async () => {
+  await setLocale("en");
+  const user = userEvent.setup();
+  vi.mocked(wakePreview).mockResolvedValueOnce("level").mockResolvedValueOnce("pc_mute")
+    .mockResolvedValueOnce("skydive").mockResolvedValueOnce("miss");
+  render(<WakePage/>);
+  await screen.findByText("Voice commands");
+  const input = screen.getByRole("searchbox", { name: "Phrase to check" });
+  for (const [phrase, result] of [
+    ["громкость музыки на 30 процентов", "Match — Set music volume."],
+    ["выключи звук на компьютере", "Match — Mute computer."],
+    ["Jarvis", "Match — Activate Skydive."],
+    ["нет", "No enabled command matches."],
+  ]) {
+    await user.type(input, phrase + "{Enter}");
+    expect(await screen.findByText(result)).toBeTruthy();
+    expect(wakePreview).toHaveBeenLastCalledWith(phrase);
+    await user.clear(input);
+    expect(screen.queryByText(result)).toBeNull();
+  }
+  expect(configureWake).not.toHaveBeenCalled();
+  expect(reconnectWake).not.toHaveBeenCalled();
+  expect(wakeProbe).not.toHaveBeenCalled();
 });

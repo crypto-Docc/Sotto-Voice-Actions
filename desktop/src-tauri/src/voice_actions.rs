@@ -1,5 +1,7 @@
 //! Only a fresh wake invocation may dispatch. A persisted interlock resumes
 //! passive Windows audio observation until stable evidence permits a new word.
+use crate::music_commands::Music;
+use crate::voice_route::{self, Route};
 use crate::wake_journal::record;
 use crate::{
     config::{self, Config},
@@ -77,6 +79,8 @@ impl Quality {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Preferences {
     #[serde(default)]
+    music: Music,
+    #[serde(default)]
     quality: Quality,
     enabled: bool,
     words: Vec<String>,
@@ -86,6 +90,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             quality: Quality::default(),
+            music: Music::default(),
             enabled: false,
             words: vec!["Джарвис".into(), "Jarvis".into()],
             blocked: false,
@@ -206,6 +211,7 @@ impl Status {
 }
 
 struct Control {
+    repeats: Mutex<voice_route::Repeats>,
     status: Mutex<Status>,
     listener: Mutex<()>,
     session: Mutex<Option<Session>>,
@@ -397,13 +403,36 @@ fn probe_local(app: &AppHandle, token: &str, prefs: Preferences) -> Result<Optio
         if !valid() {
             return Err("busy".into());
         }
-        if let Some(word) =
-            crate::wake_context::recognize(&text, &prefs.words, continuous, &prefs.quality)
-        {
-            return Ok(Some(word.to_owned()));
+        match route(&text, continuous, &prefs) {
+            Route::Wake(name) => return Ok(Some(name.to_owned())),
+            Route::Local(action, _) => return Ok(Some(format!("music:{action}"))),
+            Route::Miss => {}
         }
     }
     Ok(None)
+}
+
+fn route<'a>(text: &str, continuous: bool, prefs: &'a Preferences) -> Route<'a> {
+    voice_route::resolve(text, continuous, &prefs.words, &prefs.quality, &prefs.music)
+}
+
+#[tauri::command]
+pub(crate) fn music_examples() -> std::collections::BTreeMap<String, Vec<String>> {
+    crate::music_commands::examples()
+}
+
+#[tauri::command]
+pub(crate) fn wake_preview(app: AppHandle, text: String) -> Result<&'static str, String> {
+    if text.len() > 2048 {
+        return Err("invalid_words".into());
+    }
+    let ctrl = app.try_state::<Control>().ok_or("unsupported")?;
+    let prefs = lock(&ctrl.status).prefs.clone();
+    Ok(match route(&text, false, &prefs) {
+        Route::Wake(_) => "skydive",
+        Route::Local(action, _) => action,
+        Route::Miss => "miss",
+    })
 }
 
 #[tauri::command]
@@ -438,6 +467,7 @@ fn read(path: &Path) -> Result<Preferences, String> {
         prefs.quality.corrections = false;
     }
     prefs.quality.check(&prefs.words)?;
+    prefs.music.check()?;
     Ok(prefs)
 }
 fn write(path: &Path, prefs: &Preferences) -> std::io::Result<()> {
@@ -470,6 +500,7 @@ pub(crate) fn install(app: &AppHandle) {
     };
     let ticket = status.plan_helper(false);
     app.manage(Control {
+        repeats: Mutex::default(),
         status: Mutex::new(status.clone()),
         listener: Mutex::new(()),
         session: Mutex::new(None),
@@ -560,8 +591,9 @@ pub(crate) async fn wake_configure(
     enabled: bool,
     words: Vec<String>,
     quality: Option<Quality>,
+    music: Option<Music>,
 ) -> Result<Status, String> {
-    tauri::async_runtime::spawn_blocking(move || configure(&app, enabled, words, quality))
+    tauri::async_runtime::spawn_blocking(move || configure(&app, enabled, words, quality, music))
         .await
         .map_err(|_| "storage")?
 }
@@ -570,6 +602,7 @@ fn configure(
     enabled: bool,
     words: Vec<String>,
     quality: Option<Quality>,
+    music: Option<Music>,
 ) -> Result<Status, String> {
     let words = validate(words)?;
     if enabled {
@@ -579,43 +612,52 @@ fn configure(
     if enabled {
         helper_alive(app, &ctrl);
     }
-    let (snapshot, ticket) = {
-        let mut s = lock(&ctrl.status);
-        if s.in_progress() && enabled {
-            return Err("busy".into());
-        }
-        // A request already committed holds this lock through its response.
-        // Serialize a disable with that request without retiring the session.
-        let _idle = (!enabled).then(|| lock(&ctrl.session));
-        if lock(&ctrl.probe).is_some() {
-            return Err("busy".into());
-        }
-        let mut quality = quality.unwrap_or_else(|| s.prefs.quality.clone());
-        quality.check(&words)?;
-        let prefs = Preferences {
-            quality,
-            enabled,
-            words,
-            blocked: s.prefs.blocked,
+    let (snapshot, ticket) =
+        {
+            let mut s = lock(&ctrl.status);
+            if s.in_progress() && enabled {
+                return Err("busy".into());
+            }
+            // A request already committed holds this lock through its response.
+            // Serialize a disable with that request without retiring the session.
+            let _idle = (!enabled).then(|| lock(&ctrl.session));
+            if lock(&ctrl.probe).is_some() {
+                return Err("busy".into());
+            }
+            let mut quality = quality.unwrap_or_else(|| s.prefs.quality.clone());
+            quality.check(&words)?;
+            let mut music = music.unwrap_or_else(|| s.prefs.music.clone());
+            music.check()?;
+            if music.aliases.values().flatten().any(|phrase| {
+                crate::wake_context::recognize(phrase, &words, false, &quality).is_some()
+            }) {
+                return Err("invalid_music".into());
+            }
+            let prefs = Preferences {
+                music,
+                quality,
+                enabled,
+                words,
+                blocked: s.prefs.blocked,
+            };
+            let failed = save(&prefs).is_err();
+            if failed && enabled {
+                drop(s);
+                event(app, "storage");
+                return Err("storage".into());
+            }
+            // Revocation takes effect in memory even if persistence fails.
+            s.prefs = prefs;
+            let ticket = s.plan_helper(false);
+            let snapshot = if failed {
+                s.generation += 1;
+                s.changed("error", "storage")
+            } else {
+                s.issue = "none";
+                s.restart()
+            };
+            (snapshot, ticket)
         };
-        let failed = save(&prefs).is_err();
-        if failed && enabled {
-            drop(s);
-            event(app, "storage");
-            return Err("storage".into());
-        }
-        // Revocation takes effect in memory even if persistence fails.
-        s.prefs = prefs;
-        let ticket = s.plan_helper(false);
-        let snapshot = if failed {
-            s.generation += 1;
-            s.changed("error", "storage")
-        } else {
-            s.issue = "none";
-            s.restart()
-        };
-        (snapshot, ticket)
-    };
     event(
         app,
         if snapshot.issue == "storage" {
@@ -655,7 +697,7 @@ pub(crate) fn stop_from_tray(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Ok(s) = wake_status(app.clone()) {
-            let _ = configure(&app, false, s.prefs.words, None);
+            let _ = configure(&app, false, s.prefs.words, None, None);
         }
     });
 }
@@ -860,18 +902,86 @@ async fn decode(app: &AppHandle, gen: u64, epoch: u64, audio: Vec<f32>, continuo
         event(app, "empty");
         return;
     }
-    let snapshot = {
-        let mut s = lock(&ctrl.status);
+    let local_action = {
+        let s = lock(&ctrl.status);
         if !s.running(gen) || s.phase != "listening" || s.revision != stamp {
             return;
         }
-        let Some(_) =
-            crate::wake_context::recognize(&text, &s.prefs.words, continuous, &s.prefs.quality)
-        else {
-            drop(s);
-            event(app, "miss");
+        match route(&text, continuous, &s.prefs) {
+            Route::Miss => {
+                drop(s);
+                event(app, "miss");
+                return;
+            }
+            Route::Local(action, level) => {
+                drop(s);
+                // Never put a local command into the persisted activation path.
+                // Keep in_flight set until the worker has consumed this clip.
+                Some((action, level))
+            }
+            Route::Wake(_) => None,
+        }
+    };
+    if let Some((action, level)) = local_action {
+        drop(text);
+        let handle = app.clone();
+        let observed = Instant::now();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            crate::wake_worker::run(|| {
+                let ctrl = handle.state::<Control>();
+                let state = handle.state::<AppState>();
+                if !helper_alive(&handle, &ctrl) {
+                    return "music_busy";
+                }
+                let safe = sample(crate::skydive_audio::inspect_with_pid);
+                let s = lock(&ctrl.status);
+                if !s.running(gen)
+                    || s.phase != "listening"
+                    || s.revision != stamp
+                    || state.session_generation() != epoch
+                    || occupied(&state)
+                    || observed.elapsed() > Duration::from_secs(1)
+                    || !matches!(safe, Ok((name, _)) if clear(name))
+                {
+                    return "music_busy";
+                }
+                if !lock(&ctrl.repeats).admit(action, continuous, observed) {
+                    return "music_repeat";
+                }
+                let step = s.prefs.music.step;
+                let fallback = s.prefs.music.fallback
+                    && !s.prefs.music.disabled.iter().any(|id| id == "pc_louder");
+                drop(s);
+                let result = crate::music_windows::execute(action, step, fallback, level, || {
+                    let safe = crate::skydive_audio::inspect_with_pid();
+                    let s = lock(&ctrl.status);
+                    s.running(gen)
+                        && s.phase == "listening"
+                        && s.revision == stamp
+                        && state.session_generation() == epoch
+                        && !occupied(&state)
+                        && observed.elapsed() < Duration::from_secs(2)
+                        && matches!(safe, Ok((name,_)) if clear(name))
+                });
+                voice_route::journal(action, result)
+            })
+            .unwrap_or("music_failed")
+        })
+        .await
+        .unwrap_or("music_failed");
+        event(app, result);
+        return;
+    }
+    let snapshot = {
+        let mut s = lock(&ctrl.status);
+        if !s.running(gen)
+            || s.phase != "listening"
+            || s.revision != stamp
+            || state.session_generation() != epoch
+            || occupied(&state)
+        {
             return;
-        };
+        }
         s.prefs.blocked = true;
         let next = if save(&s.prefs).is_err() {
             s.changed("locked", "storage")

@@ -486,6 +486,44 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    #[ignore = "Offline GigaAM check with numbered synthetic command fixtures and expected.txt"]
+    fn synthetic_music_commands() {
+        let mut recognizer = synthetic_recognizer();
+        let dir = std::path::PathBuf::from(std::env::var_os("SOTTO_TEST_WAKE_PCM").unwrap());
+        let expected = std::fs::read_to_string(dir.join("expected.txt")).unwrap();
+        let q = Quality::default();
+        let music = crate::music_commands::Music::default();
+        let mut hits = 0;
+        let mut positives = 0;
+        let mut errors = Vec::new();
+        for (case, id) in expected.lines().enumerate() {
+            let (_, clips) = capture_using(fixture(case, 1.0), Phrases::new(&q));
+            let mut matched = false;
+            for (clip, continuous) in clips {
+                let text = recognizer.transcribe_gigaam(&clip, || false).unwrap();
+                if let crate::voice_route::Route::Local(action, _) =
+                    crate::voice_route::resolve(&text, continuous, &[], &q, &music)
+                {
+                    if action == id {
+                        matched = true;
+                    } else {
+                        errors.push((case, action));
+                    }
+                }
+            }
+            if id != "miss" {
+                positives += 1;
+                hits += usize::from(matched);
+                if !matched {
+                    println!("missing case {case}, expected {id}");
+                }
+            }
+        }
+        println!("commands {hits}/{positives}, unexpected {errors:?}");
+        assert!(errors.is_empty() && positives > 0 && hits == positives);
+    }
+
     fn synthetic_recognizer() -> crate::sherpa::SherpaRecognizer {
         use crate::model::{model_load_spec, ModelLoadSpec};
         use crate::sherpa::SherpaRecognizer;

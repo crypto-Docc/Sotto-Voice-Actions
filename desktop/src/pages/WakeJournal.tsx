@@ -2,12 +2,24 @@ import { useCallback, useEffect, useState } from "react";
 import { readJournal, clearJournal, subscribeJournal, type WakeEntry, type JournalSnapshot } from "../bridge/wakeJournal";
 import { Card, CardHead } from "../components/Shell";
 import { t } from "../i18n";
+import { commandName } from "./wakeCommands";
 
 function describe(entry: WakeEntry): [string, string] {
+  if (entry.kind.startsWith("music_")) {
+    const command = commandName(entry.kind.slice(6));
+    if (command) return [t("Команда"), command];
+  }
   switch (entry.kind) {
+    case "music_fallback": return [t("Громкость"), t("Музыка уже на максимуме. Громкость компьютера увеличена.")];
+    case "music_unavailable": return [t("Ошибка"), t("Звук или проигрыватель недоступен.")];
+    case "music_failed": return [t("Ошибка"), t("Не удалось выполнить команду управления звуком.")];
+    case "music_unsupported": return [t("Ошибка"), t("Эта команда не поддерживается.")];
+    case "music_ambiguous": return [t("Пропуск"), t("Несколько совпадений. Команда пропущена.")];
+    case "music_busy": return [t("Пропуск"), t("Команда пропущена. Проверьте, завершён ли голосовой сеанс Skydive.")];
+    case "music_repeat": return [t("Пропуск"), t("Повтор команды пропущен.")];
     case "off": return [t("Режим"), t("Ожидание выключено.")];
     case "starting": return [t("Режим"), t("Готовим микрофон.")];
-    case "listening": return [t("Режим"), t("Слушаю ключевые слова.")];
+    case "listening": return [t("Режим"), t("Ожидание голосовой команды")];
     case "paused": return [t("Пауза"), t("Ожидание приостановлено")];
     case "restored": return [t("Пауза"), t("Модуль автоматически проверит прошлый сеанс после подключения.")];
     case "clip": return [t("Сигнал"), t("Получена короткая реплика.")];
@@ -84,7 +96,7 @@ export function WakeJournal() {
     finally {setBusy(false);}
   }
   return <Card pad="rows" className="wake-journal">
-    <CardHead title={t("Журнал активации")}
+    <CardHead title={t("Журнал команд")}
       sub={t("До 50 событий в памяти в пределах срока истории. Без аудио и текста. При выходе журнал очищается.")}
       actions={<button type="button" className="btn btn--ghost" disabled={busy || (!failed && !snapshot?.entries.length)}
         onClick={()=>void update()}>{failed ? t("Повторить") : t("Очистить")}</button>}/>
@@ -92,7 +104,7 @@ export function WakeJournal() {
     {!failed && !snapshot?.entries.length && <div className="wake-note" role="status">
       {snapshot ? t("Пока нет событий.") : t("Загрузка…")}
     </div>}
-    {!!snapshot?.entries.length && <ol className="wake-events" aria-label={t("Журнал активации")} tabIndex={0}>
+    {!!snapshot?.entries.length && <ol className="wake-events" aria-label={t("Журнал команд")} tabIndex={0}>
       {snapshot.entries.map(entry=>{
         const [category,message]=describe(entry);
         const tone=["matched","accepted","helper_ready","retry_ready","mic_on"].includes(entry.kind)

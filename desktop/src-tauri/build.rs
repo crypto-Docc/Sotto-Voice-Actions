@@ -10,6 +10,8 @@ mod sherpa;
 /// grants in step.
 const APP_COMMANDS: &[&str] = &[
     "wake_status",
+    "music_examples",
+    "wake_preview",
     "take_start",
     "take_folder",
     "take_reveal",

@@ -23,6 +23,18 @@ beforeEach(async()=>{
   vi.mocked(subscribeJournal).mockImplementation(callback=>{push=callback;return stop;});
 });
 afterEach(cleanup);
+it("describes all music commands and skipped actions without exposing phrases", async () => {
+  const ids = ["next", "previous", "play", "pause", "quieter", "louder", "mute", "unmute",
+    "pc_quieter", "pc_louder", "pc_mute", "pc_unmute", "level", "fallback", "unavailable",
+    "failed", "unsupported", "ambiguous", "busy", "repeat"];
+  vi.mocked(readJournal).mockResolvedValue({ revision: 2, entries: ids.map((kind, id) =>
+    ({ kind: "music_" + kind, id, at: 1700000000000, word: "hidden phrase" })) });
+  render(<WakeJournal/>);
+  expect(await screen.findAllByRole("listitem")).toHaveLength(ids.length);
+  expect(screen.getByText("Установить громкость музыки")).toBeTruthy();
+  expect(screen.getByText(/завершён ли голосовой сеанс Skydive/)).toBeTruthy();
+  expect(screen.queryByText(/Неизвестное событие|hidden phrase/)).toBeNull();
+});
 it("uses the icon only at launch and Windows capture events for automatic recovery", async () => {
   const kinds = ["helper_ready", "helper_unavailable", "mic_clicked", "mic_not_found", "mic_wait",
     "mic_on", "mic_off", "retry_ready", "mic_uncertain", "mic_manual"];

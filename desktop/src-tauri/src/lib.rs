@@ -83,6 +83,12 @@ mod take_commands;
 #[cfg(windows)]
 mod voice_actions;
 #[cfg(windows)]
+mod music_commands;
+#[cfg(windows)]
+mod music_windows;
+#[cfg(windows)]
+mod voice_route;
+#[cfg(windows)]
 mod wake_capture;
 #[cfg(windows)]
 mod wake_context;
@@ -1890,6 +1896,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(windows)]
             voice_actions::wake_status,
+            #[cfg(windows)]
+            voice_actions::music_examples,
+            #[cfg(windows)]
+            voice_actions::wake_preview,
             #[cfg(windows)]
             take_commands::take_start,
             #[cfg(windows)]

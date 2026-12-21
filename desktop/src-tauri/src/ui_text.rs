@@ -148,7 +148,12 @@ pub fn t(key: &str) -> String {
 
 fn translate(key: &str, locale: u8) -> &str {
     if locale == RU {
-        return key;
+        // The native tray still uses the original page key.
+        return if key == "Голосовая активация" {
+            "Голосовые команды"
+        } else {
+            key
+        };
     }
     catalog(LOCALES[locale as usize])
         .and_then(|strings| strings.get(key).map(String::as_str))
@@ -159,7 +164,7 @@ fn translate(key: &str, locale: u8) -> &str {
 fn en(key: &str) -> Option<&'static str> {
     Some(match key {
         "Выход" => "Quit",
-        "Голосовая активация" => "Voice activation",
+        "Голосовая активация" => "Voice commands",
         "Выключить ожидание слова" => "Stop listening for wake words",
         "Ожидание слова включено" => "Listening for wake words",
         "Ожидание на паузе" => "Listening paused",

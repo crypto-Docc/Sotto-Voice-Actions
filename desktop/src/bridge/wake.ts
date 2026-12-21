@@ -10,7 +10,16 @@ export type WakeQuality = {
   disabled: string[];
 };
 
+export type Music = {
+  enabled: boolean;
+  step: number;
+  fallback: boolean;
+  disabled: string[];
+  aliases: Record<string, string[]>;
+};
+
 export type WakeState = {
+  music?: Music;
   quality?: WakeQuality;
   enabled: boolean;
   words: string[];
@@ -27,8 +36,18 @@ export function wakeStatus(): Promise<WakeState> {
   if (isWindows) return rustInvoke<WakeState>("wake_status");
   return Promise.reject(new Error("unsupported"));
 }
-export function configureWake(enabled: boolean, words: string[], quality?: WakeQuality): Promise<WakeState> {
-  if (isWindows) return rustInvoke<WakeState>("wake_configure", quality ? { enabled, words, quality } : { enabled, words });
+export function configureWake(enabled: boolean, words: string[], quality?: WakeQuality, music?: Music): Promise<WakeState> {
+  if (isWindows) return rustInvoke<WakeState>("wake_configure", {
+    enabled, words, ...(quality && { quality }), ...(music && { music }),
+  });
+  return Promise.reject(new Error("unsupported"));
+}
+export function musicExamples(): Promise<Record<string, string[]>> {
+  if (isWindows) return rustInvoke("music_examples");
+  return Promise.reject(new Error("unsupported"));
+}
+export function wakePreview(text: string): Promise<string> {
+  if (isWindows) return rustInvoke("wake_preview", { text });
   return Promise.reject(new Error("unsupported"));
 }
 export function reconnectWake(): Promise<WakeState> {

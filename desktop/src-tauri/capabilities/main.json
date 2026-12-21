@@ -76,6 +76,8 @@
     "allow-transcribe-audio-file",
     "allow-validate-hotkey",
     "allow-wake-status",
+    "allow-music-examples",
+    "allow-wake-preview",
     "allow-take-start",
     "allow-take-folder",
     "allow-take-reveal",

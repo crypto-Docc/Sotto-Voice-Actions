@@ -341,8 +341,8 @@ export default function Onboarding(props: OnboardingProps) {
   const total = hasWake ? 5 : 4;
   const position = stage === "wake" ? 4 : stage === 3 ? total : stage + 1;
   const counter = t("Шаг {p0} из {p1}", { p0: position, p1: total });
-  const title = stage === "wake" ? t("Голосовая активация") : titles[stage];
-  const lead = stage === "wake" ? t("Открывайте Skydive по ключевому слову, даже когда Sotto свёрнута в трей.") : leads[stage];
+  const title = stage === "wake" ? t("Голосовые команды") : titles[stage];
+  const lead = stage === "wake" ? t("Вызывайте Skydive, управляйте Яндекс Музыкой и звуком компьютера, даже когда Sotto в трее.") : leads[stage];
   const disk = chosen ? assessments.values[chosen.id] : undefined;
   const insufficient = !chosen?.downloaded && disk?.download?.insufficient;
   const chosenDownloading = !!chosen && inFlight.includes(chosen.id);

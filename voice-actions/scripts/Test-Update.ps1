@@ -2,7 +2,7 @@
 # Offline regression check using only a release ZIP, synthetic data and a copied installer.
 [CmdletBinding()]
 param(
-    [ValidatePattern('^B(?:[7-9]|[1-9][0-9]+)$')][string]$Version = 'B8',
+    [ValidatePattern('^B(?:[7-9]|[1-9][0-9]+)$')][string]$Version = 'B9',
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSha256
 )
 $ErrorActionPreference = 'Stop'

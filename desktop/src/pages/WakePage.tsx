@@ -5,6 +5,7 @@ import { Card, CardHead, PageHeader, SectionLabel, Switch } from "../components/
 import { t, useLocale } from "../i18n";
 import "./WakePage.css";
 import { WakeQualityCard } from "./WakeQualityCard";
+import { WakeMusic } from "./WakeMusic";
 import { WakeJournal } from "./WakeJournal";
 
 function errorText(code: string) {
@@ -13,10 +14,11 @@ function errorText(code: string) {
     case "storage": return t("Изменение не сохранено. После перезапуска вернётся прежняя настройка микрофона.");
     case "model": return t("Выберите локальную модель распознавания в разделе «Модели».");
     case "busy": return t("Дождитесь окончания текущей операции и повторите попытку.");
-    case "unsupported": return t("Голосовая активация недоступна в этой версии Sotto.");
+    case "unsupported": return t("Голосовые команды недоступны в этой версии Sotto.");
+    case "invalid_music": return t("Не удалось сохранить команды. Проверьте свои фразы.");
     case "microphone": return t("Проверьте подключение микрофона и доступ к нему.");
     case "engine": return t("Ошибка локального распознавания. Проверьте модель.");
-    default: return t("Не удалось получить состояние голосовой активации.");
+    default: return t("Не удалось получить состояние голосовых команд.");
   }
 }
 
@@ -28,7 +30,7 @@ function phaseText(state: WakeState | null) {
   switch (state.phase) {
     case "off": return t("Ожидание выключено");
     case "starting": return t("Включаем ожидание…");
-    case "listening": return t("Ожидание ключевого слова");
+    case "listening": return t("Ожидание голосовой команды");
     case "paused": return t("Ожидание приостановлено");
     case "locked": return t("Ожидание приостановлено");
     case "error": return errorText(state.issue);
@@ -169,8 +171,8 @@ export function WakePage() {
 
   return (
     <div className="page wake-page">
-      <PageHeader title={t("Голосовая активация")}
-        sub={phraseHint(words[0] ?? firstWakeWord)}/>
+      <PageHeader title={t("Голосовые команды")}
+        sub={t("Одно прослушивание для Skydive, Яндекс Музыки и звука компьютера. Фразы распознаются локально. Может сработать и чужой голос.")}/>
       <div className="card-stack card-stack--rows">
         <Card pad="rows">
           <CardHead icon="mic" title={t("Постоянное прослушивание")}
@@ -179,10 +181,11 @@ export function WakePage() {
           {status}
           {feedback}
         </Card>
-        <SectionLabel>{t("Действие")}</SectionLabel>
+        <WakeQualityCard state={state} disabled={disabled} probing={probing} setProbing={setProbing}
+          update={q => state ? run(() => configureWake(state.enabled, state.words, q)) : Promise.resolve(false)}/>
+        <SectionLabel>{t("Команды")}</SectionLabel>
         <Card pad="rows">
-          <CardHead icon="play" title={t("Открыть Skydive")}
-            sub={t("Sotto распознаёт фразу локально и может откликнуться на чужой голос. При запуске модуль отправит Ctrl+D один раз, только если панель Skydive в фокусе, значок показывает выключенный микрофон и захвата звука нет.")}/>
+          <CardHead icon="play" title={t("Активация Skydive")} sub={phraseHint(words[0] ?? firstWakeWord)}/>
           <div className="wake-row wake-words">
             {words.map(saved => <button type="button" className="btn" key={saved}
               aria-label={t("Удалить «{p0}»", { p0: saved })} disabled={disabled || words.length === 1}
@@ -200,9 +203,10 @@ export function WakePage() {
             <button className="btn" type="submit" disabled={disabled}>{t("Добавить")}</button>
           </form>
           {validation && <div className="wake-error" role="alert" id="wake-validation">{validation}</div>}
+          <div className="wake-note wake-explain">{t("Модуль отправит Ctrl+D один раз, только если панель Skydive в фокусе, значок показывает выключенный микрофон и захвата звука нет.")}</div>
         </Card>
-        <WakeQualityCard state={state} disabled={disabled} probing={probing} setProbing={setProbing}
-          update={q => state ? run(() => configureWake(state.enabled, state.words, q)) : Promise.resolve(false)}/>
+        <WakeMusic state={state} disabled={disabled}
+          update={music => state ? run(() => configureWake(state.enabled, state.words, undefined, music)) : Promise.resolve(false)}/>
         <SectionLabel>{t("После разговора")}</SectionLabel>
         <Card pad="rows">
           <CardHead icon="shield" title={t("Возврат к ожиданию")}

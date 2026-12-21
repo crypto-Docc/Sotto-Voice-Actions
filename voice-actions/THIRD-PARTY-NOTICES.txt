@@ -1,4 +1,4 @@
-Sotto Voice Actions B8 - third-party notices
+Sotto Voice Actions B9 - third-party notices
 
 The original Sotto copyright and MIT terms are in LICENSE.txt.
 See GIGAAM-RUNTIME-LICENSE.txt for the native runtime and additional dependencies,

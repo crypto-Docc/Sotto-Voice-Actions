@@ -31,7 +31,7 @@ export const NAV_GROUPS = (wakeAvailable = false): NavGroup[] => ([
   { id: "integrations", label: t("Интеграции"), items: [
     { id: "integrations", label: t("Провайдеры и ключи"), icon: "server" },
     ...(wakeAvailable ? [
-      { id: "wake" as const, label: t("Голосовая активация"), icon: "mic" },
+      { id: "wake" as const, label: t("Голосовые команды"), icon: "mic" },
       { id: "take" as const, label: t("Запись звука"), icon: "headphones" },
     ] : []),
   ] },

@@ -1,7 +1,7 @@
 #requires -Version 7.6
 # Run in a fresh x64 MSVC developer shell. Never starts Sotto or Skydive.
 [CmdletBinding()]
-param([ValidatePattern('^B(?:[7-9]|[1-9][0-9]+)$')][string]$Version = 'B8')
+param([ValidatePattern('^B(?:[7-9]|[1-9][0-9]+)$')][string]$Version = 'B9')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $root

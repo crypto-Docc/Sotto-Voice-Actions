@@ -1,28 +1,31 @@
-# Sotto Voice Actions · B8
+# Sotto Voice Actions · B9
 
-Unofficial Windows x64 portable fork of [Sotto v0.5.1](https://github.com/stofll/Sotto/releases/tag/v0.5.1) by Stofl. Includes opt-in local wake words for OpenAI Skydive and a WAV recorder. Skydive may share audio and screen content and consume your plan or credits. Other people's voices can trigger it.
+Unofficial Windows x64 portable fork of [Sotto v0.5.1](https://github.com/stofll/Sotto/releases/tag/v0.5.1) by Stofl. Includes opt-in local wake words for OpenAI Skydive, local Yandex Music and Windows volume controls, and a WAV recorder. Skydive may share audio and screen content and consume your plan or credits. Other people's voices can trigger it.
 
-[B8 release files](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases) · [Third-party notices](voice-actions/THIRD-PARTY-NOTICES.txt)
+[B9 release files](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases) · [Third-party notices](voice-actions/THIRD-PARTY-NOTICES.txt)
 
-**[Инструкция по установке и использованию B8](voice-actions/README.md)** · [MIT](LICENSE)
+**[Инструкция по установке и использованию B9](voice-actions/README.md)** · [MIT](LICENSE)
 
-Only use a verified Voice Actions ZIP from this fork for B8. The badges, downloads, platform support and issue links below refer to the original project. Report fork-specific issues to the fork maintainer.
+Only use a verified Voice Actions ZIP from this fork for B9. The badges, downloads, platform support and issue links below refer to the original project. Report fork-specific issues to the fork maintainer.
 
 ## Как пользоваться дополнением
 
-1. Скачайте `SottoVoiceActions-B8-win-x64.zip` из [выпуска B8](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases/tag/voice-b8), сверьте SHA-256 и распакуйте папку целиком. Запустите `SottoVoiceActions.exe` и загрузите локальную модель в разделе **Модели**.
-2. Откройте **Голосовая активация → Качество распознавания → Настроить**. Оставьте постоянное прослушивание выключенным, нажмите **Проверить распознавание** и скажите «Эй, Джарвис». Проверка покажет совпадение без запуска Skydive.
+1. Скачайте `SottoVoiceActions-B9-win-x64.zip` из [выпуска B9](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases/tag/voice-b9), сверьте SHA-256 и распакуйте папку целиком. Запустите `SottoVoiceActions.exe` и загрузите локальную модель в разделе **Модели**.
+2. Откройте **Голосовые команды → Качество распознавания → Настроить**. Оставьте постоянное прослушивание выключенным, нажмите **Проверить распознавание** и скажите «Эй, Джарвис». Проверка покажет совпадение без запуска Skydive.
 3. Для вызова голосом нужен установленный OpenAI Skydive. Включите **Постоянное прослушивание**, проверьте имя модуля `SottoSkydiveMic.exe` в запросе Windows и подтвердите его, если доверяете сборке. Дождитесь готовности и скажите «Эй, Джарвис». После разговора убедитесь, что Skydive отпустил микрофон.
 4. Для отдельного WAV откройте **Запись звука → Начать запись**. Через три секунды начнётся запись. Нажмите **Стоп и сохранить**, затем **Открыть папку**. Skydive для этого не нужен.
+
+**Яндекс Музыка и звук Windows.** Откройте **Голосовые команды → Музыка и звук**, запустите установленную из Microsoft Store Яндекс Музыку и скажите «Поставь на паузу» или «Сделай потише». «На компьютере потише» изменяет громкость Windows. [Команды и проверка без выполнения](voice-actions/README.md#музыка-и-звук).
 
 **Только Windows x64.** Для Linux и macOS модули дополнения не собираются. Версии для iOS нет. [Ограничения, примеры и диагностика](voice-actions/README.md).
 
 ## Quick start for Voice Actions
 
-1. Download `SottoVoiceActions-B8-win-x64.zip` from the [B8 preview](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases/tag/voice-b8), verify the checksum and extract the entire folder. Run `SottoVoiceActions.exe` and download a local speech model.
-2. Open **Voice activation** and expand the recognition settings. Leave continuous listening off and run the one-time test. Say “Hey Jarvis” to check the match without starting Skydive.
+1. Download `SottoVoiceActions-B9-win-x64.zip` from the [B9 preview](https://github.com/crypto-Docc/Sotto-Voice-Actions/releases/tag/voice-b9), verify the checksum and extract the entire folder. Run `SottoVoiceActions.exe` and download a local speech model.
+2. Open **Voice commands** and expand the recognition settings. Leave continuous listening off and run the one-time test. Say “Hey Jarvis” to check the match without starting Skydive.
 3. For hands-free use, install OpenAI Skydive first. Enable continuous listening and check that the Windows prompt names `SottoSkydiveMic.exe`. Approve only if you trust this build. Wait for the helper to connect, then say “Hey Jarvis”. Check that Skydive has stopped capturing audio when you finish.
-4. To record a WAV independently, open the recorder and start a take. Wait for the three-second countdown, then stop and save. The recorder stops automatically at 60 seconds.
+4. For the Windows Store version of Yandex Music, expand **Music and audio**. Use Russian phrases such as “Сделай потише” and “Переключи трек”. When the app mixer is already at 100%, the optional fallback raises Windows volume by two percentage points.
+5. To record a WAV independently, open the recorder and start a take. Wait for the three-second countdown, then stop and save. The recorder stops automatically at 60 seconds.
 
 **Windows x64 only.** The voice activation and recording modules are excluded from Linux and macOS builds. There is no iOS app. See the [platform notes](docs/platforms.md).
 

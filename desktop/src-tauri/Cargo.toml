@@ -102,6 +102,11 @@ windows-sys = { version = "0.52", features = [
 # interfaces as opaque pointers with no vtables, so it cannot call methods on
 # them; the `windows` crate can.
 windows = { version = "0.61", features = [
+    "Media_Control",
+    "Foundation",
+    "Win32_System_Threading",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_WinRT",
     "Win32_UI_Shell",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",

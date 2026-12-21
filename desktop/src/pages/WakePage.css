@@ -76,7 +76,7 @@
 .wake-events [data-tone="err"] { color: var(--err); }
 
 .wake-quality { font-size: 14px; }
-.wake-quality .wake-explain { margin-top: 8px; line-height: 1.45; }
+.wake-page .wake-explain { margin-top: 8px; line-height: 1.45; }
 .wake-quality .wake-level input { flex: 1 1 130px; min-width: 0; accent-color: var(--accent); }
 .wake-quality output { min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
 .wake-quality .wake-forms, .wake-test { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -86,3 +86,26 @@
 .wake-forms .wake-row { padding: 2px 0 10px; justify-content: flex-start; max-height: 155px; overflow-y: auto; }
 .wake-forms button[aria-pressed="false"] { text-decoration: line-through; color: var(--ink-mute); }
 .wake-forms summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.wake-music { font-size: 14px; }
+.wake-music .custom-select { width: 104px; }
+.wake-music .wake-note { line-height: 1.45; overflow-wrap: anywhere; }
+.wake-music .wake-status .wake-note { margin-top: 4px; }
+.wake-group { margin-top: 14px; border-top: 1px solid var(--line); }
+.wake-group summary { cursor: pointer; padding-top: 12px; line-height: 1.45; }
+.wake-group > summary { font-weight: 600; }
+.wake-group summary::marker { color: var(--ink-dim); }
+.wake-group summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wake-group summary span { margin-left: 10px; font-weight: 400; }
+.wake-group p { margin: 8px 0; }
+.wake-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.wake-command .switch { margin-top: 13px; }
+.wake-command details[open] summary span { display: none; }
+.wake-command .wake-words { padding-top: 2px; }
